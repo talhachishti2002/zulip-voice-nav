@@ -1,0 +1,33 @@
+<!doctype html>
+<html lang="en">
+<head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Zulip VoiceNav</title>
+    <link rel="stylesheet" href="popup.css" />
+</head>
+<body>
+    <div class="wrap">
+        <div class="title-row">
+            <span class="badge">🎤</span>
+            <div>
+                <h1>Zulip VoiceNav</h1>
+                <p id="status" class="status">Checking active tab…</p>
+            </div>
+        </div>
+        <button id="toggle-btn" class="primary" type="button">Toggle Voice HUD (Alt+V)</button>
+        <div class="quick">
+            <p class="label">Quick Test Commands</p>
+            <div class="chips">
+                <button type="button" data-cmd="open inbox">Inbox</button>
+                <button type="button" data-cmd="go to sandbox">Sandbox</button>
+                <button type="button" data-cmd="go to general">General</button>
+                <button type="button" data-cmd="open DM with Welcome Bot">Welcome Bot</button>
+                <button type="button" data-cmd="dark mode">Dark Mode</button>
+                <button type="button" data-cmd="light mode">Light Mode</button>
+            </div>
+        </div>
+    </div>
+    <script src="popup.js"></script>
+</body>
+</html>

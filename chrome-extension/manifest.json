@@ -1,0 +1,43 @@
+{
+  "manifest_version": 3,
+  "name": "Zulip VoiceNav",
+  "version": "1.0.0",
+  "description": "Hands-free voice navigation for live Zulip Cloud (*.zulipchat.com) and self-hosted Zulip.",
+  "permissions": ["storage", "activeTab"],
+  "host_permissions": [
+    "https://*.zulipchat.com/*",
+    "http://localhost:9991/*",
+    "http://127.0.0.1:9991/*"
+  ],
+  "action": {
+    "default_title": "Zulip VoiceNav",
+    "default_popup": "popup/popup.html",
+    "default_icon": {
+      "16": "icons/icon16.png",
+      "48": "icons/icon48.png",
+      "128": "icons/icon128.png"
+    }
+  },
+  "icons": {
+    "16": "icons/icon16.png",
+    "48": "icons/icon48.png",
+    "128": "icons/icon128.png"
+  },
+  "content_scripts": [
+    {
+      "matches": [
+        "https://*.zulipchat.com/*",
+        "http://localhost:9991/*",
+        "http://127.0.0.1:9991/*"
+      ],
+      "css": ["content/hud.css"],
+      "js": [
+        "content/parser.js",
+        "content/controller.js",
+        "content/adapter.js",
+        "content/hud.js"
+      ],
+      "run_at": "document_idle"
+    }
+  ]
+}
