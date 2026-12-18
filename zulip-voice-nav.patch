@@ -1,0 +1,2447 @@
+﻿From 888f71d40cfc0d2543688bf636363864b6e31d07 Mon Sep 17 00:00:00 2001
+From: Sayyed Muhammad Talha Chishti <70177639@student.uol.edu.pk>
+Date: Fri, 18 Dec 2026 22:26:28 +0500
+Subject: [PATCH] voice_nav: Add native Web Speech API voice navigation to
+ Zulip web client
+
+---
+ VOICE_NAVIGATION.md             |  66 ++++
+ web/src/bundles/app.ts          |   1 +
+ web/src/hotkey.ts               |   5 +
+ web/src/ui_init.js              |   2 +
+ web/src/voice_nav.ts            | 605 ++++++++++++++++++++++++++++++
+ web/src/voice_nav_controller.ts | 393 ++++++++++++++++++++
+ web/src/voice_nav_parser.ts     | 641 ++++++++++++++++++++++++++++++++
+ web/styles/voice_nav.css        | 209 +++++++++++
+ web/templates/navbar.hbs        |   5 +
+ web/templates/voice_nav_hud.hbs |  55 +++
+ web/tests/voice_nav.test.ts     | 328 ++++++++++++++++
+ 11 files changed, 2310 insertions(+)
+ create mode 100644 VOICE_NAVIGATION.md
+ create mode 100644 web/src/voice_nav.ts
+ create mode 100644 web/src/voice_nav_controller.ts
+ create mode 100644 web/src/voice_nav_parser.ts
+ create mode 100644 web/styles/voice_nav.css
+ create mode 100644 web/templates/voice_nav_hud.hbs
+ create mode 100644 web/tests/voice_nav.test.ts
+
+diff --git a/VOICE_NAVIGATION.md b/VOICE_NAVIGATION.md
+new file mode 100644
+index 0000000..a25022d
+--- /dev/null
++++ b/VOICE_NAVIGATION.md
+@@ -0,0 +1,66 @@
++# Zulip Voice Navigation
++
++Native voice-driven web navigation built directly inside Zulip's web client (`web/src/`). It uses the browser's Web Speech API (`SpeechRecognition` / `webkitSpeechRecognition`) and optional `speechSynthesis` feedback with zero external API keys or backend changes required.
++
++## Files Added
++
++| File | Responsibility |
++| :--- | :--- |
++| [web/src/voice_nav_parser.ts](web/src/voice_nav_parser.ts) | Transcript normalization, wake-word/filler stripping, 40+ Zulip voice intent rules, Levenshtein + Soundex + token-overlap fuzzy matching, and help metadata. |
++| [web/src/voice_nav_controller.ts](web/src/voice_nav_controller.ts) | Framework-agnostic command execution engine using an injected `VoiceNavAdapter`, fuzzy channel/topic/user resolution, and TTL-expiring confirmation guard for sensitive actions. |
++| [web/src/voice_nav.ts](web/src/voice_nav.ts) | Browser integration layer wiring Web Speech API, echo-loop suppression during TTS, `localStorage` preferences, DOM HUD events, and Zulip's native modules (`message_view`, `navigate`, `compose_actions`, `search`, `sidebar_ui`, `theme`, `unread_ops`). |
++| [web/templates/voice_nav_hud.hbs](web/templates/voice_nav_hud.hbs) | Accessible floating HUD with live ARIA announcements, mic toggle, TTS toggle, continuous-listening toggle, confirmation bar, and collapsible command guide. |
++| [web/styles/voice_nav.css](web/styles/voice_nav.css) | Theme-aware styles matching Zulip CSS custom properties, with reduced-motion support. |
++| [web/tests/voice_nav.test.ts](web/tests/voice_nav.test.ts) | Unit tests for transcript normalization, command parsing, fuzzy/phonetic matching, confirmation guards, and controller routing. |
++
++## Files Modified
++
++- [web/templates/navbar.hbs](web/templates/navbar.hbs) — Adds the microphone toggle button (`#voice-nav-toggle-button`).
++- [web/src/bundles/app.ts](web/src/bundles/app.ts) — Imports `web/styles/voice_nav.css`.
++- [web/src/ui_init.js](web/src/ui_init.js) — Calls `voice_nav.initialize()`.
++- [web/src/hotkey.ts](web/src/hotkey.ts) — Binds `Alt+V` to `voice_nav.toggle_voice_navigation()`.
++
++## Usage
++
++1. Click the **microphone icon** in the top navbar or press **`Alt+V`**.
++2. Grant microphone permission when prompted by your browser (best supported in Chrome/Edge).
++3. Speak any command below. Optionally prefix commands with *"Hey Zulip"* or *"please"*.
++4. Toggle **continuous listening** or **spoken feedback (TTS)** inside the HUD header. Both preferences persist in `localStorage`.
++
++## Supported Voice Commands
++
++| Category | Example Phrases |
++| :--- | :--- |
++| **Views** | `open inbox`, `recent conversations`, `combined feed`, `direct messages`, `mentions`, `starred messages`, `drafts`, `scheduled messages`, `open settings`, `notification settings`, `keyboard shortcuts` |
++| **Channels & Topics** | `go to engineering`, `open engineering topic deployment pipeline`, `next channel`, `previous channel`, `next unread topic`, `next followed topic`, `next unread DM` |
++| **People & DMs** | `open DM with Alice`, `message Bob saying running 10 minutes late` *(drafts only; never auto-sends)* |
++| **Feed & Scrolling** | `scroll down`, `scroll up`, `page down`, `page up`, `next message`, `previous message`, `go to top`, `go to bottom` |
++| **Compose & Actions** | `new message`, `reply`, `reply privately`, `type hello everyone`, `send message` *(confirmation required)*, `cancel compose`, `star message`, `mark read` *(confirmation required)*, `mark all as read` *(confirmation required)* |
++| **Search & UI** | `search for release checklist`, `open search`, `clear search`, `toggle left sidebar`, `hide right sidebar`, `dark mode`, `light mode`, `automatic theme`, `close`, `help`, `stop listening` |
++
++## Safety Guards
++
++- **Two-step confirmation:** `send message`, `mark read`, and `mark all as read` pause for spoken or clicked **Confirm / Cancel** (auto-expires after 15 seconds).
++- **Draft-first DMs:** Saying *"message Bob saying ..."* opens a pre-filled DM compose box without sending.
++- **Echo-loop prevention:** Speech recognition ignores captures while `speechSynthesis` is actively speaking.
++
++## Running Unit Tests
++
++Requires Node.js with native TypeScript execution (tested on Node v26):
++
++```bash
++node --test web/tests/voice_nav.test.ts
++```
++
++## Notes for Pushing to a Second GitHub Account
++
++If you also want to mirror this repository to a second GitHub account (e.g., personal vs. student):
++
++```bash
++# Authenticate the second account in GitHub CLI (or use a second remote with SSH)
++gh auth login
++
++# Add a second remote and push
++git remote add student https://github.com/<second-username>/zulip-voice-nav.git
++git push student voice-navigation:main
++```
+diff --git a/web/src/bundles/app.ts b/web/src/bundles/app.ts
+index 6d9eeb0..2493c56 100644
+--- a/web/src/bundles/app.ts
++++ b/web/src/bundles/app.ts
+@@ -60,6 +60,7 @@ import "../../styles/print.css";
+ import "../../styles/inbox.css";
+ import "../../styles/color_picker.css";
+ import "../../styles/animate.css";
++import "../../styles/voice_nav.css";
+ import "@uppy/core/css/style.min.css";
+ import "@uppy/image-editor/css/style.min.css";
+ 
+diff --git a/web/src/hotkey.ts b/web/src/hotkey.ts
+index 0e62e2d..c3abcbd 100644
+--- a/web/src/hotkey.ts
++++ b/web/src/hotkey.ts
+@@ -75,6 +75,7 @@ import {user_settings} from "./user_settings.ts";
+ import * as user_status_ui from "./user_status_ui.ts";
+ import * as user_topics_ui from "./user_topics_ui.ts";
+ import * as util from "./util.ts";
++import * as voice_nav from "./voice_nav.ts";
+ 
+ function do_narrow_action(
+     action: (
+@@ -141,6 +142,7 @@ type Hotkey = {
+ // overlays are open (e.g. settings, streams, etc.).
+ const KEYDOWN_MAPPINGS: Record<string, Hotkey | Hotkey[]> = {
+     "Alt+P": {name: "toggle_compose_preview", message_view_only: true},
++    "Alt+V": {name: "toggle_voice_navigation", message_view_only: false},
+     "Ctrl+[": {name: "escape", message_view_only: false},
+     "Cmd+Enter": {name: "action_with_enter", message_view_only: true},
+     "Cmd+C": {name: "copy_with_c", message_view_only: false},
+@@ -1200,6 +1202,9 @@ function process_hotkey(e: JQuery.KeyDownEvent, hotkey: Hotkey): boolean {
+         case "gear_menu":
+             gear_menu.toggle();
+             return true;
++        case "toggle_voice_navigation":
++            voice_nav.toggle_voice_navigation();
++            return true;
+         case "set_status":
+             if (page_params.is_spectator) {
+                 return false;
+diff --git a/web/src/ui_init.js b/web/src/ui_init.js
+index b154e3b..601b123 100644
+--- a/web/src/ui_init.js
++++ b/web/src/ui_init.js
+@@ -184,6 +184,7 @@ import * as user_status_ui from "./user_status_ui.ts";
+ import * as user_topic_popover from "./user_topic_popover.ts";
+ import * as user_topics from "./user_topics.ts";
+ import * as util from "./util.ts";
++import * as voice_nav from "./voice_nav.ts";
+ import * as watchdog from "./watchdog.ts";
+ import * as widgets from "./widgets.ts";
+ 
+@@ -822,6 +823,7 @@ export async function initialize_everything(state_data) {
+     fenced_code.initialize(pygments_data);
+     message_edit_history.initialize();
+     hotkey.initialize();
++    voice_nav.initialize();
+     desktop_integration.initialize();
+ 
+     group_permission_settings.initialize();
+diff --git a/web/src/voice_nav.ts b/web/src/voice_nav.ts
+new file mode 100644
+index 0000000..243ff25
+--- /dev/null
++++ b/web/src/voice_nav.ts
+@@ -0,0 +1,605 @@
++import {$} from "jquery";
++
++import render_voice_nav_hud from "../templates/voice_nav_hud.hbs";
++
++import * as browser_history from "./browser_history.ts";
++import * as compose from "./compose.ts";
++import * as compose_actions from "./compose_actions.ts";
++import * as compose_reply from "./compose_reply.ts";
++import * as compose_state from "./compose_state.ts";
++import * as compose_ui from "./compose_ui.ts";
++import {$t} from "./i18n.ts";
++import {localstorage} from "./localstorage.ts";
++import * as message_lists from "./message_lists.ts";
++import * as message_view from "./message_view.ts";
++import * as narrow_state from "./narrow_state.ts";
++import * as navigate from "./navigate.ts";
++import * as overlays from "./overlays.ts";
++import * as people from "./people.ts";
++import * as search from "./search.ts";
++import * as settings_config from "./settings_config.ts";
++import * as sidebar_ui from "./sidebar_ui.ts";
++import * as starred_messages_ui from "./starred_messages_ui.ts";
++import * as stream_data from "./stream_data.ts";
++import * as stream_topic_history from "./stream_topic_history.ts";
++import * as theme from "./theme.ts";
++import * as unread_ops from "./unread_ops.ts";
++import {VoiceNavController} from "./voice_nav_controller.ts";
++import type {VoiceNavAdapter} from "./voice_nav_controller.ts";
++import {VOICE_COMMAND_HELP} from "./voice_nav_parser.ts";
++import type {ThemeMode} from "./voice_nav_parser.ts";
++
++type SpeechRecognitionAlternativeLike = {
++    transcript: string;
++};
++
++type SpeechRecognitionResultLike = {
++    isFinal: boolean;
++    length: number;
++    [index: number]: SpeechRecognitionAlternativeLike | undefined;
++};
++
++type SpeechRecognitionEventLike = {
++    resultIndex: number;
++    results: ArrayLike<SpeechRecognitionResultLike>;
++};
++
++type SpeechRecognitionErrorEventLike = {
++    error: string;
++};
++
++type SpeechRecognitionLike = {
++    continuous: boolean;
++    interimResults: boolean;
++    lang: string;
++    onstart: (() => void) | null;
++    onend: (() => void) | null;
++    onresult: ((event: SpeechRecognitionEventLike) => void) | null;
++    onerror: ((event: SpeechRecognitionErrorEventLike) => void) | null;
++    start: () => void;
++    stop: () => void;
++};
++
++type SpeechRecognitionConstructor = new () => SpeechRecognitionLike;
++
++type WindowWithSpeech = Window & {
++    SpeechRecognition?: SpeechRecognitionConstructor;
++    webkitSpeechRecognition?: SpeechRecognitionConstructor;
++};
++
++const ls = localstorage();
++const PREF_TTS_KEY = "voice-nav-tts-enabled";
++const PREF_CONTINUOUS_KEY = "voice-nav-continuous";
++
++let recognition: SpeechRecognitionLike | undefined;
++let controller: VoiceNavController | undefined;
++let is_listening = false;
++let should_keep_listening = false;
++let is_speaking = false;
++let tts_enabled = true;
++let continuous_mode = false;
++let is_initialized = false;
++
++function get_recognition_constructor(): SpeechRecognitionConstructor | undefined {
++    if (typeof window === "undefined") {
++        return undefined;
++    }
++    const speech_window = window as WindowWithSpeech;
++    return speech_window.SpeechRecognition ?? speech_window.webkitSpeechRecognition;
++}
++
++function load_preferences(): void {
++    const saved_tts = ls.get(PREF_TTS_KEY);
++    if (typeof saved_tts === "boolean") {
++        tts_enabled = saved_tts;
++    }
++    const saved_continuous = ls.get(PREF_CONTINUOUS_KEY);
++    if (typeof saved_continuous === "boolean") {
++        continuous_mode = saved_continuous;
++    }
++}
++
++function speak_feedback(text: string): void {
++    if (!tts_enabled || typeof window === "undefined" || !("speechSynthesis" in window)) {
++        return;
++    }
++    const synthesis = window.speechSynthesis;
++    synthesis.cancel();
++    const utterance = new SpeechSynthesisUtterance(text);
++    utterance.rate = 1.05;
++    utterance.onstart = () => {
++        is_speaking = true;
++    };
++    utterance.onend = () => {
++        is_speaking = false;
++    };
++    utterance.onerror = () => {
++        is_speaking = false;
++    };
++    synthesis.speak(utterance);
++}
++
++function set_hud_status(message: string, is_error = false): void {
++    const $status = $("#voice-nav-hud .voice-nav-status-message");
++    if ($status.length === 0) {
++        return;
++    }
++    $status.text(message);
++    $status.toggleClass("is-error", is_error);
++}
++
++function set_hud_transcript(transcript: string): void {
++    const $transcript = $("#voice-nav-hud .voice-nav-transcript");
++    if ($transcript.length > 0) {
++        $transcript.text(transcript);
++    }
++}
++
++function update_confirmation_ui(): void {
++    const $confirm_bar = $("#voice-nav-hud .voice-nav-confirm-bar");
++    if ($confirm_bar.length === 0 || controller === undefined) {
++        return;
++    }
++    const pending = controller.get_pending_confirmation();
++    if (pending === undefined) {
++        $confirm_bar.addClass("voice-nav-hidden");
++        return;
++    }
++    $confirm_bar.find(".voice-nav-confirm-text").text(pending.prompt);
++    $confirm_bar.removeClass("voice-nav-hidden");
++}
++
++function update_listening_ui(): void {
++    const $hud = $("#voice-nav-hud");
++    const $nav_btn = $("#voice-nav-toggle-button");
++    $hud.toggleClass("is-listening", is_listening);
++    $nav_btn.toggleClass("is-listening", is_listening);
++    $nav_btn.attr("aria-pressed", String(is_listening));
++
++    const $mic_btn = $hud.find(".voice-nav-mic-btn");
++    $mic_btn.attr("aria-pressed", String(is_listening));
++    $mic_btn
++        .find(".voice-nav-mic-label")
++        .text(
++            is_listening
++                ? $t({defaultMessage: "Stop listening"})
++                : $t({defaultMessage: "Start listening"}),
++        );
++}
++
++function toggle_help_panel(force_open?: boolean): void {
++    const $hud = $("#voice-nav-hud");
++    const $panel = $hud.find(".voice-nav-help-panel");
++    const $toggle = $hud.find(".voice-nav-help-toggle");
++    if ($panel.length === 0) {
++        return;
++    }
++    const currently_hidden = $panel.hasClass("voice-nav-hidden");
++    const next_open = force_open ?? currently_hidden;
++    $panel.toggleClass("voice-nav-hidden", !next_open);
++    $toggle.attr("aria-expanded", String(next_open));
++}
++
++function apply_theme_mode(mode: ThemeMode): void {
++    if (mode === "dark") {
++        theme.set_theme_and_update(settings_config.color_scheme_values.dark.code);
++    } else if (mode === "light") {
++        theme.set_theme_and_update(settings_config.color_scheme_values.light.code);
++    } else {
++        theme.set_theme_and_update(settings_config.color_scheme_values.automatic.code);
++    }
++}
++
++function create_zulip_adapter(): VoiceNavAdapter {
++    return {
++        go_to_location(hash) {
++            browser_history.go_to_location(hash);
++        },
++        show_channel(stream_id) {
++            message_view.show(
++                [{operator: "channel", operand: stream_id.toString()}],
++                {trigger: "voice_nav"},
++            );
++        },
++        show_channel_topic(stream_id, topic) {
++            message_view.show(
++                [
++                    {operator: "channel", operand: stream_id.toString()},
++                    {operator: "topic", operand: topic},
++                ],
++                {trigger: "voice_nav"},
++            );
++        },
++        show_dm(user_id) {
++            message_view.show(
++                [{operator: "dm", operand: [user_id]}],
++                {trigger: "voice_nav"},
++            );
++        },
++        get_channels() {
++            return stream_data.subscribed_subs().map((sub) => ({
++                id: sub.stream_id,
++                name: sub.name,
++            }));
++        },
++        get_users() {
++            const my_id = people.my_current_user_id();
++            return people
++                .get_realm_users()
++                .filter((user) => user.user_id !== my_id)
++                .map((user) => ({
++                    id: user.user_id,
++                    name: user.full_name,
++                }));
++        },
++        get_topics(stream_id) {
++            return stream_topic_history.get_recent_topic_names(stream_id);
++        },
++        stream_cycle_forward() {
++            message_view.stream_cycle_forward();
++        },
++        stream_cycle_backward() {
++            message_view.stream_cycle_backward();
++        },
++        next_unread_topic(only_followed_topics) {
++            message_view.narrow_to_next_topic({
++                trigger: "voice_nav",
++                only_followed_topics,
++            });
++        },
++        next_unread_dm() {
++            message_view.narrow_to_next_pm_string({trigger: "voice_nav"});
++        },
++        next_message() {
++            if (message_lists.current !== undefined) {
++                navigate.down();
++            }
++        },
++        prev_message() {
++            if (message_lists.current !== undefined) {
++                navigate.up();
++            }
++        },
++        page_down() {
++            if (message_lists.current !== undefined) {
++                navigate.page_down();
++            }
++        },
++        page_up() {
++            if (message_lists.current !== undefined) {
++                navigate.page_up();
++            }
++        },
++        scroll_top() {
++            if (message_lists.current !== undefined) {
++                navigate.to_home();
++            }
++        },
++        scroll_bottom() {
++            if (message_lists.current !== undefined) {
++                navigate.to_end();
++            }
++        },
++        open_compose() {
++            compose_actions.start({
++                message_type: "stream",
++                trigger: "voice_nav",
++            });
++        },
++        reply(private_reply) {
++            compose_reply.respond_to_message({
++                trigger: "voice_nav",
++                ...(private_reply ? {reply_type: "personal"} : {}),
++            });
++        },
++        start_dm_compose(user_id, text) {
++            compose_actions.start({
++                message_type: "private",
++                private_message_recipient_ids: [user_id],
++                content: text,
++                trigger: "voice_nav",
++            });
++        },
++        dictate(text) {
++            if (!compose_state.composing()) {
++                compose_actions.start({
++                    message_type: "stream",
++                    trigger: "voice_nav_dictate",
++                });
++            }
++            compose_ui.insert_syntax_and_focus(text);
++        },
++        send_message() {
++            if (!compose_state.composing() || !compose_state.has_message_content()) {
++                return false;
++            }
++            return compose.finish() === true;
++        },
++        cancel_compose() {
++            if (compose_state.composing()) {
++                compose_actions.cancel();
++            }
++        },
++        star_selected_message() {
++            const selected = message_lists.current?.selected_message();
++            if (selected === undefined) {
++                return false;
++            }
++            starred_messages_ui.toggle_starred_and_update_server(selected);
++            return true;
++        },
++        mark_narrow_as_read() {
++            const current_filter = narrow_state.filter();
++            if (current_filter === undefined) {
++                return false;
++            }
++            unread_ops.mark_narrow_as_read(current_filter);
++            return true;
++        },
++        mark_all_as_read() {
++            unread_ops.mark_all_as_read();
++        },
++        search(query) {
++            message_view.show([{operator: "search", operand: query}], {trigger: "voice_nav"});
++        },
++        open_search() {
++            search.initiate_search();
++        },
++        clear_search() {
++            search.close_search();
++        },
++        toggle_left_sidebar(state) {
++            const is_hidden = $("body").hasClass("hide-left-sidebar");
++            if (state === "show" || (state === undefined && is_hidden)) {
++                sidebar_ui.show_left_sidebar();
++            } else {
++                sidebar_ui.hide_streamlist_sidebar();
++            }
++        },
++        toggle_right_sidebar(state) {
++            const is_hidden = $("body").hasClass("hide-right-sidebar");
++            if (state === "show" || (state === undefined && is_hidden)) {
++                sidebar_ui.show_userlist_sidebar();
++            } else {
++                sidebar_ui.hide_userlist_sidebar();
++            }
++        },
++        set_theme(mode) {
++            apply_theme_mode(mode);
++        },
++        close_overlay() {
++            overlays.close_active();
++        },
++        show_help() {
++            toggle_help_panel(true);
++        },
++        stop_listening() {
++            stop_listening();
++        },
++    };
++}
++
++function process_transcript(transcript: string): void {
++    if (controller === undefined) {
++        return;
++    }
++    const result = controller.handle_transcript(transcript);
++    set_hud_transcript(`“${transcript}”`);
++    set_hud_status(result.message, !result.ok);
++    update_confirmation_ui();
++    speak_feedback(result.spoken);
++}
++
++function ensure_recognition(): SpeechRecognitionLike | undefined {
++    if (recognition !== undefined) {
++        return recognition;
++    }
++    const RecognitionCtor = get_recognition_constructor();
++    if (RecognitionCtor === undefined) {
++        return undefined;
++    }
++
++    const instance = new RecognitionCtor();
++    instance.continuous = continuous_mode;
++    instance.interimResults = true;
++    instance.lang = typeof navigator !== "undefined" ? navigator.language || "en-US" : "en-US";
++
++    instance.onstart = () => {
++        is_listening = true;
++        update_listening_ui();
++        set_hud_status($t({defaultMessage: "Listening… speak a Zulip command."}));
++    };
++
++    instance.onend = () => {
++        is_listening = false;
++        update_listening_ui();
++        if (should_keep_listening && continuous_mode) {
++            try {
++                instance.start();
++            } catch {
++                should_keep_listening = false;
++            }
++        }
++    };
++
++    instance.onresult = (event) => {
++        // Ignore recognizer captures while speechSynthesis is speaking to avoid echo loops.
++        if (is_speaking) {
++            return;
++        }
++        let interim = "";
++        for (let i = event.resultIndex; i < event.results.length; i += 1) {
++            const result = event.results[i];
++            const alternative = result?.[0];
++            if (!result || !alternative) {
++                continue;
++            }
++            if (result.isFinal) {
++                const final_text = alternative.transcript.trim();
++                if (final_text) {
++                    process_transcript(final_text);
++                }
++            } else {
++                interim += alternative.transcript;
++            }
++        }
++        if (interim.trim()) {
++            set_hud_transcript(interim.trim());
++        }
++    };
++
++    instance.onerror = (event) => {
++        if (event.error === "aborted" || event.error === "no-speech") {
++            return;
++        }
++        should_keep_listening = false;
++        is_listening = false;
++        update_listening_ui();
++        set_hud_status(`Voice recognition error: ${event.error}`, true);
++    };
++
++    recognition = instance;
++    return recognition;
++}
++
++export function start_listening(): void {
++    const instance = ensure_recognition();
++    if (instance === undefined) {
++        set_hud_status(
++            $t({
++                defaultMessage:
++                    "Web Speech API is unavailable in this browser. Try Chrome or Edge.",
++            }),
++            true,
++        );
++        return;
++    }
++    instance.continuous = continuous_mode;
++    should_keep_listening = continuous_mode;
++    try {
++        instance.start();
++    } catch {
++        // Ignore InvalidStateError if already started.
++    }
++}
++
++export function stop_listening(): void {
++    should_keep_listening = false;
++    if (recognition !== undefined && is_listening) {
++        recognition.stop();
++    }
++    is_listening = false;
++    update_listening_ui();
++}
++
++export function show_hud(): void {
++    const $hud = $("#voice-nav-hud");
++    if ($hud.length > 0) {
++        $hud.removeClass("hidden-by-default");
++    }
++}
++
++export function hide_hud(): void {
++    stop_listening();
++    controller?.clear_pending_confirmation();
++    update_confirmation_ui();
++    const $hud = $("#voice-nav-hud");
++    if ($hud.length > 0) {
++        $hud.addClass("hidden-by-default");
++    }
++}
++
++export function toggle_voice_navigation(): void {
++    if (!is_initialized) {
++        initialize();
++    }
++    const $hud = $("#voice-nav-hud");
++    if ($hud.length === 0) {
++        return;
++    }
++    if ($hud.hasClass("hidden-by-default")) {
++        show_hud();
++        start_listening();
++    } else if (is_listening) {
++        stop_listening();
++        set_hud_status($t({defaultMessage: "Voice navigation paused."}));
++    } else {
++        start_listening();
++    }
++}
++
++function update_preference_buttons(): void {
++    const $hud = $("#voice-nav-hud");
++    $hud.find(".voice-nav-tts-toggle").attr("aria-pressed", String(tts_enabled));
++    $hud.find(".voice-nav-continuous-toggle").attr("aria-pressed", String(continuous_mode));
++}
++
++function bind_events(): void {
++    $("body").on("click", "#voice-nav-toggle-button", (e) => {
++        e.preventDefault();
++        toggle_voice_navigation();
++    });
++
++    $("body").on("click", "#voice-nav-hud .voice-nav-mic-btn", () => {
++        if (is_listening) {
++            stop_listening();
++            set_hud_status($t({defaultMessage: "Voice navigation paused."}));
++        } else {
++            start_listening();
++        }
++    });
++
++    $("body").on("click", "#voice-nav-hud .voice-nav-close-btn", () => {
++        hide_hud();
++    });
++
++    $("body").on("click", "#voice-nav-hud .voice-nav-help-toggle", () => {
++        toggle_help_panel();
++    });
++
++    $("body").on("click", "#voice-nav-hud .voice-nav-tts-toggle", () => {
++        tts_enabled = !tts_enabled;
++        ls.set(PREF_TTS_KEY, tts_enabled);
++        update_preference_buttons();
++    });
++
++    $("body").on("click", "#voice-nav-hud .voice-nav-continuous-toggle", () => {
++        continuous_mode = !continuous_mode;
++        ls.set(PREF_CONTINUOUS_KEY, continuous_mode);
++        if (recognition !== undefined) {
++            recognition.continuous = continuous_mode;
++        }
++        should_keep_listening = continuous_mode && is_listening;
++        update_preference_buttons();
++    });
++
++    $("body").on("click", "#voice-nav-hud .voice-nav-confirm-btn", () => {
++        process_transcript("confirm");
++    });
++
++    $("body").on("click", "#voice-nav-hud .voice-nav-cancel-btn", () => {
++        process_transcript("cancel");
++    });
++}
++
++export function initialize(): void {
++    if (is_initialized) {
++        return;
++    }
++    if (typeof document === "undefined" || $("body").length === 0) {
++        return;
++    }
++
++    load_preferences();
++    controller = new VoiceNavController(create_zulip_adapter());
++
++    if ($("#voice-nav-hud").length === 0) {
++        const html = render_voice_nav_hud({help_groups: VOICE_COMMAND_HELP});
++        $("body").append($(html));
++    }
++
++    update_preference_buttons();
++    update_listening_ui();
++    bind_events();
++    is_initialized = true;
++}
+diff --git a/web/src/voice_nav_controller.ts b/web/src/voice_nav_controller.ts
+new file mode 100644
+index 0000000..e0f5880
+--- /dev/null
++++ b/web/src/voice_nav_controller.ts
+@@ -0,0 +1,393 @@
++import {
++    find_best_match,
++    find_best_string_match,
++    parse_voice_command,
++    requires_confirmation,
++} from "./voice_nav_parser.ts";
++import type {FuzzyCandidate, ThemeMode, VoiceCommand} from "./voice_nav_parser.ts";
++
++export type VoiceNavAdapter = {
++    go_to_location: (hash: string) => void;
++    show_channel: (stream_id: number) => void;
++    show_channel_topic: (stream_id: number, topic: string) => void;
++    show_dm: (user_id: number) => void;
++    get_channels: () => FuzzyCandidate[];
++    get_users: () => FuzzyCandidate[];
++    get_topics: (stream_id: number) => string[];
++    stream_cycle_forward: () => void;
++    stream_cycle_backward: () => void;
++    next_unread_topic: (only_followed_topics: boolean) => void;
++    next_unread_dm: () => void;
++    next_message: () => void;
++    prev_message: () => void;
++    page_down: () => void;
++    page_up: () => void;
++    scroll_top: () => void;
++    scroll_bottom: () => void;
++    open_compose: () => void;
++    reply: (private_reply: boolean) => void;
++    start_dm_compose: (user_id: number, text: string) => void;
++    dictate: (text: string) => void;
++    send_message: () => boolean;
++    cancel_compose: () => void;
++    star_selected_message: () => boolean;
++    mark_narrow_as_read: () => boolean;
++    mark_all_as_read: () => void;
++    search: (query: string) => void;
++    open_search: () => void;
++    clear_search: () => void;
++    toggle_left_sidebar: (state?: "show" | "hide") => void;
++    toggle_right_sidebar: (state?: "show" | "hide") => void;
++    set_theme: (mode: ThemeMode) => void;
++    close_overlay: () => void;
++    show_help: () => void;
++    stop_listening: () => void;
++    now?: () => number;
++};
++
++export type VoiceExecutionResult = {
++    ok: boolean;
++    command: VoiceCommand;
++    message: string;
++    spoken: string;
++    needs_confirmation?: boolean;
++};
++
++type PendingConfirmation = {
++    command: VoiceCommand;
++    prompt: string;
++    expires_at: number;
++};
++
++const DEFAULT_CONFIRM_TTL_MS = 15_000;
++
++export class VoiceNavController {
++    private readonly adapter: VoiceNavAdapter;
++    private readonly confirm_ttl_ms: number;
++    private pending: PendingConfirmation | undefined;
++
++    public constructor(adapter: VoiceNavAdapter, confirm_ttl_ms = DEFAULT_CONFIRM_TTL_MS) {
++        this.adapter = adapter;
++        this.confirm_ttl_ms = confirm_ttl_ms;
++    }
++
++    private get_now(): number {
++        return this.adapter.now ? this.adapter.now() : Date.now();
++    }
++
++    public get_pending_confirmation(): {command: VoiceCommand; prompt: string} | undefined {
++        if (this.pending === undefined) {
++            return undefined;
++        }
++        if (this.get_now() > this.pending.expires_at) {
++            this.pending = undefined;
++            return undefined;
++        }
++        return {
++            command: this.pending.command,
++            prompt: this.pending.prompt,
++        };
++    }
++
++    public clear_pending_confirmation(): void {
++        this.pending = undefined;
++    }
++
++    public handle_transcript(raw_transcript: string): VoiceExecutionResult {
++        const command = parse_voice_command(raw_transcript);
++        return this.execute(command);
++    }
++
++    public execute(command: VoiceCommand): VoiceExecutionResult {
++        // Expire stale pending confirmations before evaluating the new command.
++        this.get_pending_confirmation();
++
++        if (command.type === "confirm") {
++            if (this.pending === undefined) {
++                return {
++                    ok: false,
++                    command,
++                    message: "Nothing waiting for confirmation.",
++                    spoken: "Nothing is waiting for confirmation.",
++                };
++            }
++            const confirmed = this.pending.command;
++            this.pending = undefined;
++            return this.execute_confirmed(confirmed);
++        }
++
++        if (command.type === "cancel") {
++            if (this.pending !== undefined) {
++                this.pending = undefined;
++                return {
++                    ok: true,
++                    command,
++                    message: "Action cancelled.",
++                    spoken: "Cancelled.",
++                };
++            }
++            this.adapter.cancel_compose();
++            return {
++                ok: true,
++                command,
++                message: "Cancelled.",
++                spoken: "Cancelled.",
++            };
++        }
++
++        if (command.type === "stop_listening") {
++            this.pending = undefined;
++            this.adapter.stop_listening();
++            return {
++                ok: true,
++                command,
++                message: "Voice navigation paused.",
++                spoken: "Voice navigation paused.",
++            };
++        }
++
++        if (requires_confirmation(command)) {
++            const prompt = confirmation_prompt_for(command);
++            this.pending = {
++                command,
++                prompt,
++                expires_at: this.get_now() + this.confirm_ttl_ms,
++            };
++            return {
++                ok: true,
++                command,
++                message: prompt,
++                spoken: prompt,
++                needs_confirmation: true,
++            };
++        }
++
++        return this.execute_confirmed(command);
++    }
++
++    private execute_confirmed(command: VoiceCommand): VoiceExecutionResult {
++        switch (command.type) {
++            case "open_inbox":
++                this.adapter.go_to_location("#inbox");
++                return ok(command, "Opened Inbox.");
++            case "open_recent":
++                this.adapter.go_to_location("#recent");
++                return ok(command, "Opened recent conversations.");
++            case "open_feed":
++                this.adapter.go_to_location("#feed");
++                return ok(command, "Opened combined feed.");
++            case "open_dms":
++                this.adapter.go_to_location("#narrow/is/dm");
++                return ok(command, "Opened direct messages.");
++            case "open_mentions":
++                this.adapter.go_to_location("#narrow/is/mentioned");
++                return ok(command, "Opened mentions.");
++            case "open_starred":
++                this.adapter.go_to_location("#narrow/is/starred");
++                return ok(command, "Opened starred messages.");
++            case "open_drafts":
++                this.adapter.go_to_location("#drafts");
++                return ok(command, "Opened drafts.");
++            case "open_scheduled":
++                this.adapter.go_to_location("#scheduled");
++                return ok(command, "Opened scheduled messages.");
++            case "open_shortcuts":
++                this.adapter.go_to_location("#keyboard-shortcuts");
++                return ok(command, "Opened keyboard shortcuts.");
++            case "open_settings": {
++                const hash = command.section ? `#settings/${command.section}` : "#settings";
++                this.adapter.go_to_location(hash);
++                return ok(
++                    command,
++                    command.section ? `Opened settings (${command.section}).` : "Opened settings.",
++                );
++            }
++            case "open_channel": {
++                const match = find_best_match(command.channel_query, this.adapter.get_channels());
++                if (!match) {
++                    return fail(command, `No channel matched "${command.channel_query}".`);
++                }
++                this.adapter.show_channel(match.item.id);
++                return ok(command, `Opened #${match.item.name}.`, `Opened ${match.item.name}.`);
++            }
++            case "open_channel_topic": {
++                const channel_match = find_best_match(
++                    command.channel_query,
++                    this.adapter.get_channels(),
++                );
++                if (!channel_match) {
++                    return fail(command, `No channel matched "${command.channel_query}".`);
++                }
++                const topics = this.adapter.get_topics(channel_match.item.id);
++                const topic_match = find_best_string_match(command.topic_query, topics);
++                const topic = topic_match?.value ?? command.topic_query;
++                this.adapter.show_channel_topic(channel_match.item.id, topic);
++                return ok(
++                    command,
++                    `Opened #${channel_match.item.name} > ${topic}.`,
++                    `Opened ${channel_match.item.name}, topic ${topic}.`,
++                );
++            }
++            case "next_channel":
++                this.adapter.stream_cycle_forward();
++                return ok(command, "Moved to next channel.");
++            case "prev_channel":
++                this.adapter.stream_cycle_backward();
++                return ok(command, "Moved to previous channel.");
++            case "next_unread_topic":
++                this.adapter.next_unread_topic(false);
++                return ok(command, "Jumped to next unread topic.");
++            case "next_unread_followed_topic":
++                this.adapter.next_unread_topic(true);
++                return ok(command, "Jumped to next unread followed topic.");
++            case "next_unread_dm":
++                this.adapter.next_unread_dm();
++                return ok(command, "Jumped to next unread direct message.");
++            case "open_dm": {
++                const user_match = find_best_match(command.user_query, this.adapter.get_users());
++                if (!user_match) {
++                    return fail(command, `No user matched "${command.user_query}".`);
++                }
++                this.adapter.show_dm(user_match.item.id);
++                return ok(command, `Opened DM with ${user_match.item.name}.`);
++            }
++            case "message_user": {
++                const user_match = find_best_match(command.user_query, this.adapter.get_users());
++                if (!user_match) {
++                    return fail(command, `No user matched "${command.user_query}".`);
++                }
++                this.adapter.start_dm_compose(user_match.item.id, command.text);
++                return ok(
++                    command,
++                    `Drafted message to ${user_match.item.name}. Say "send message" to send.`,
++                    `Drafted message to ${user_match.item.name}. Say send message to send.`,
++                );
++            }
++            case "scroll_down":
++                this.adapter.page_down();
++                return ok(command, "Scrolled down.");
++            case "scroll_up":
++                this.adapter.page_up();
++                return ok(command, "Scrolled up.");
++            case "page_down":
++                this.adapter.page_down();
++                return ok(command, "Paged down.");
++            case "page_up":
++                this.adapter.page_up();
++                return ok(command, "Paged up.");
++            case "next_message":
++                this.adapter.next_message();
++                return ok(command, "Selected next message.");
++            case "prev_message":
++                this.adapter.prev_message();
++                return ok(command, "Selected previous message.");
++            case "scroll_top":
++                this.adapter.scroll_top();
++                return ok(command, "Jumped to top.");
++            case "scroll_bottom":
++                this.adapter.scroll_bottom();
++                return ok(command, "Jumped to bottom.");
++            case "compose_new":
++                this.adapter.open_compose();
++                return ok(command, "Opened compose box.");
++            case "reply":
++                this.adapter.reply(false);
++                return ok(command, "Replying to message.");
++            case "reply_private":
++                this.adapter.reply(true);
++                return ok(command, "Replying privately.");
++            case "dictate":
++                this.adapter.dictate(command.text);
++                return ok(command, `Typed "${command.text}".`, "Typed.");
++            case "send_message": {
++                const sent = this.adapter.send_message();
++                return sent
++                    ? ok(command, "Message sent.")
++                    : fail(command, "No active message ready to send.");
++            }
++            case "cancel_compose":
++                this.adapter.cancel_compose();
++                return ok(command, "Closed compose box.");
++            case "star_message": {
++                const starred = this.adapter.star_selected_message();
++                return starred
++                    ? ok(command, "Toggled star on selected message.")
++                    : fail(command, "No message selected to star.");
++            }
++            case "mark_narrow_read": {
++                const marked = this.adapter.mark_narrow_as_read();
++                return marked
++                    ? ok(command, "Marked current view as read.")
++                    : fail(command, "No active message view to mark as read.");
++            }
++            case "mark_all_read":
++                this.adapter.mark_all_as_read();
++                return ok(command, "Marked all messages as read.");
++            case "search":
++                this.adapter.search(command.query);
++                return ok(command, `Searching for "${command.query}".`);
++            case "open_search":
++                this.adapter.open_search();
++                return ok(command, "Opened search.");
++            case "clear_search":
++                this.adapter.clear_search();
++                return ok(command, "Cleared search.");
++            case "toggle_left_sidebar":
++                this.adapter.toggle_left_sidebar(command.state);
++                return ok(command, "Updated left sidebar.");
++            case "toggle_right_sidebar":
++                this.adapter.toggle_right_sidebar(command.state);
++                return ok(command, "Updated right sidebar.");
++            case "set_theme":
++                this.adapter.set_theme(command.mode);
++                return ok(command, `Switched theme to ${command.mode}.`);
++            case "close_overlay":
++                this.adapter.close_overlay();
++                return ok(command, "Closed active overlay.");
++            case "help":
++                this.adapter.show_help();
++                return ok(command, "Showing voice commands.", "Showing voice commands.");
++            case "unknown":
++                return fail(
++                    command,
++                    `Didn't recognize "${command.raw}". Say "help" for commands.`,
++                    "Sorry, I didn't recognize that command. Say help for options.",
++                );
++            case "confirm":
++            case "cancel":
++            case "stop_listening":
++                return fail(command, "Unexpected control command.");
++        }
++    }
++}
++
++function confirmation_prompt_for(command: VoiceCommand): string {
++    switch (command.type) {
++        case "send_message":
++            return "Send this message? Say confirm or cancel.";
++        case "mark_all_read":
++            return "Mark all messages as read? Say confirm or cancel.";
++        case "mark_narrow_read":
++            return "Mark current view as read? Say confirm or cancel.";
++        default:
++            return "Confirm this action? Say confirm or cancel.";
++    }
++}
++
++function ok(command: VoiceCommand, message: string, spoken?: string): VoiceExecutionResult {
++    return {
++        ok: true,
++        command,
++        message,
++        spoken: spoken ?? message,
++    };
++}
++
++function fail(command: VoiceCommand, message: string, spoken?: string): VoiceExecutionResult {
++    return {
++        ok: false,
++        command,
++        message,
++        spoken: spoken ?? message,
++    };
++}
+diff --git a/web/src/voice_nav_parser.ts b/web/src/voice_nav_parser.ts
+new file mode 100644
+index 0000000..6f84cb8
+--- /dev/null
++++ b/web/src/voice_nav_parser.ts
+@@ -0,0 +1,641 @@
++export type ThemeMode = "dark" | "light" | "automatic";
++
++export type VoiceCommand =
++    | {type: "open_inbox"}
++    | {type: "open_recent"}
++    | {type: "open_feed"}
++    | {type: "open_dms"}
++    | {type: "open_mentions"}
++    | {type: "open_starred"}
++    | {type: "open_drafts"}
++    | {type: "open_scheduled"}
++    | {type: "open_shortcuts"}
++    | {type: "open_settings"; section?: string}
++    | {type: "open_channel"; channel_query: string}
++    | {type: "open_channel_topic"; channel_query: string; topic_query: string}
++    | {type: "next_channel"}
++    | {type: "prev_channel"}
++    | {type: "next_unread_topic"}
++    | {type: "next_unread_followed_topic"}
++    | {type: "next_unread_dm"}
++    | {type: "open_dm"; user_query: string}
++    | {type: "message_user"; user_query: string; text: string}
++    | {type: "scroll_down"}
++    | {type: "scroll_up"}
++    | {type: "page_down"}
++    | {type: "page_up"}
++    | {type: "next_message"}
++    | {type: "prev_message"}
++    | {type: "scroll_top"}
++    | {type: "scroll_bottom"}
++    | {type: "compose_new"}
++    | {type: "reply"}
++    | {type: "reply_private"}
++    | {type: "dictate"; text: string}
++    | {type: "send_message"}
++    | {type: "cancel_compose"}
++    | {type: "star_message"}
++    | {type: "mark_narrow_read"}
++    | {type: "mark_all_read"}
++    | {type: "search"; query: string}
++    | {type: "open_search"}
++    | {type: "clear_search"}
++    | {type: "toggle_left_sidebar"; state?: "show" | "hide"}
++    | {type: "toggle_right_sidebar"; state?: "show" | "hide"}
++    | {type: "set_theme"; mode: ThemeMode}
++    | {type: "close_overlay"}
++    | {type: "help"}
++    | {type: "stop_listening"}
++    | {type: "confirm"}
++    | {type: "cancel"}
++    | {type: "unknown"; raw: string};
++
++export type FuzzyCandidate = {
++    name: string;
++    id: number;
++};
++
++export type FuzzyMatch<T extends FuzzyCandidate> = {
++    item: T;
++    score: number;
++};
++
++export type VoiceCommandHelpGroup = {
++    category: string;
++    examples: string[];
++};
++
++export const VOICE_COMMAND_HELP: VoiceCommandHelpGroup[] = [
++    {
++        category: "Views",
++        examples: [
++            "open inbox",
++            "recent conversations",
++            "combined feed",
++            "direct messages",
++            "mentions",
++            "starred messages",
++            "drafts",
++            "scheduled messages",
++            "open settings",
++            "keyboard shortcuts",
++        ],
++    },
++    {
++        category: "Channels & Topics",
++        examples: [
++            "go to engineering",
++            "open general topic announcements",
++            "next channel",
++            "previous channel",
++            "next unread topic",
++            "next followed topic",
++            "next unread direct message",
++        ],
++    },
++    {
++        category: "People & DMs",
++        examples: ["open DM with Alice", "message Bob saying running late"],
++    },
++    {
++        category: "Feed & Scrolling",
++        examples: [
++            "scroll down",
++            "scroll up",
++            "page down",
++            "page up",
++            "next message",
++            "previous message",
++            "go to top",
++            "go to bottom",
++        ],
++    },
++    {
++        category: "Compose & Actions",
++        examples: [
++            "new message",
++            "reply",
++            "reply privately",
++            "type hello everyone",
++            "send message (asks confirm)",
++            "cancel compose",
++            "star message",
++            "mark read (asks confirm)",
++            "mark all as read (asks confirm)",
++        ],
++    },
++    {
++        category: "Search & UI",
++        examples: [
++            "search for release checklist",
++            "open search",
++            "clear search",
++            "toggle left sidebar",
++            "hide right sidebar",
++            "dark mode",
++            "light mode",
++            "automatic theme",
++            "close",
++            "help",
++            "stop listening",
++        ],
++    },
++];
++
++const SETTINGS_SECTION_MAP = new Map<string, string>([
++    ["profile", "profile"],
++    ["account", "account-and-privacy"],
++    ["privacy", "account-and-privacy"],
++    ["security", "account-and-privacy"],
++    ["display", "display-settings"],
++    ["theme", "display-settings"],
++    ["appearance", "display-settings"],
++    ["preferences", "display-settings"],
++    ["notification", "notifications"],
++    ["notifications", "notifications"],
++    ["alert", "alert-words"],
++    ["alerts", "alert-words"],
++    ["alert words", "alert-words"],
++    ["muted", "muted-users"],
++    ["muted users", "muted-users"],
++    ["muted topics", "topics"],
++    ["topics", "topics"],
++    ["bots", "your-bots"],
++    ["bot", "your-bots"],
++    ["organization", "organization-settings"],
++    ["admin", "organization-settings"],
++    ["channels", "streams/subscribed"],
++    ["streams", "streams/subscribed"],
++]);
++
++const LEADING_FILLERS = [
++    /^(?:hey|hi|ok|okay)\s+zulip[\s,]+/,
++    /^zulip[\s,]+/,
++    /^(?:please|kindly)\s+/,
++    /^(?:can|could|would)\s+you\s+(?:please\s+)?/,
++];
++
++export function normalize_transcript(raw: string): string {
++    let text = raw
++        .trim()
++        .toLowerCase()
++        .replace(/[.!?,;:]+$/g, "")
++        .replace(/\s+/g, " ");
++
++    // Repeatedly strip conversational wake words and polite prefixes so
++    // utterances like "Hey Zulip, could you please open inbox?" normalize cleanly.
++    let changed = true;
++    while (changed) {
++        changed = false;
++        for (const pattern of LEADING_FILLERS) {
++            const stripped = text.replace(pattern, "").trim();
++            if (stripped !== text) {
++                text = stripped;
++                changed = true;
++            }
++        }
++    }
++
++    return text;
++}
++
++export function requires_confirmation(command: VoiceCommand): boolean {
++    return (
++        command.type === "send_message" ||
++        command.type === "mark_all_read" ||
++        command.type === "mark_narrow_read"
++    );
++}
++
++function strip_quotes_and_articles(value: string): string {
++    return value
++        .trim()
++        .replace(/^["'#]+|["']+$/g, "")
++        .replace(/^(?:the\s+|channel\s+|stream\s+)/, "")
++        .trim();
++}
++
++export function parse_voice_command(raw: string): VoiceCommand {
++    const text = normalize_transcript(raw);
++    if (!text) {
++        return {type: "unknown", raw};
++    }
++
++    // Safety confirmation & control commands take highest priority.
++    if (/^(?:confirm|yes|yes confirm|go ahead|do it|proceed)$/.test(text)) {
++        return {type: "confirm"};
++    }
++    if (/^(?:cancel|no|never ?mind|abort|forget it)$/.test(text)) {
++        return {type: "cancel"};
++    }
++    if (/^(?:stop listening|stop voice|pause listening|voice off|mute mic|turn off mic)$/.test(text)) {
++        return {type: "stop_listening"};
++    }
++    if (/^(?:help|voice help|show commands|what can i say|list commands)$/.test(text)) {
++        return {type: "help"};
++    }
++    if (/^(?:close|close overlay|close modal|dismiss|escape|go back)$/.test(text)) {
++        return {type: "close_overlay"};
++    }
++
++    // Dictation into the compose box.
++    const dictate_match = /^(?:type|dictate|write|insert)\s+(.+)$/.exec(text);
++    if (dictate_match?.[1]) {
++        const preserved = extract_original_tail(raw, dictate_match[1]);
++        return {type: "dictate", text: preserved};
++    }
++
++    // Send message (guarded with confirmation in controller).
++    if (/^(?:send|send message|send it|send this message|submit message)$/.test(text)) {
++        return {type: "send_message"};
++    }
++    if (/^(?:cancel compose|close compose|discard draft|discard message|cancel message)$/.test(text)) {
++        return {type: "cancel_compose"};
++    }
++
++    // Direct message with inline text: "message Alice saying hello team".
++    const message_user_match = /^(?:message|dm|send a? ?(?:dm|message) to)\s+(.+?)\s+(?:saying|that says|with message|message)\s+(.+)$/.exec(
++        text,
++    );
++    if (message_user_match?.[1] && message_user_match[2]) {
++        return {
++            type: "message_user",
++            user_query: strip_quotes_and_articles(message_user_match[1]),
++            text: extract_original_tail(raw, message_user_match[2]),
++        };
++    }
++
++    // Search commands.
++    const search_match = /^(?:search(?: for)?|find(?: messages?(?: about| for)?)?|look up)\s+(.+)$/.exec(
++        text,
++    );
++    if (search_match?.[1]) {
++        return {type: "search", query: extract_original_tail(raw, search_match[1])};
++    }
++    if (/^(?:open search|focus search|start search|search)$/.test(text)) {
++        return {type: "open_search"};
++    }
++    if (/^(?:clear search|exit search|close search|reset search)$/.test(text)) {
++        return {type: "clear_search"};
++    }
++
++    // Primary Zulip views.
++    if (/^(?:(?:open|go to|show|view)\s+)?(?:the\s+)?inbox(?:\s+view)?$/.test(text)) {
++        return {type: "open_inbox"};
++    }
++    if (/^(?:(?:open|go to|show|view)\s+)?(?:the\s+)?recent(?:\s+conversations?|\s+topics?|\s+view)?$/.test(text)) {
++        return {type: "open_recent"};
++    }
++    if (/^(?:(?:open|go to|show|view)\s+)?(?:the\s+)?(?:combined\s+feed|all\s+messages|home(?:\s+view)?|feed)$/.test(text)) {
++        return {type: "open_feed"};
++    }
++    if (/^(?:(?:open|go to|show|view)\s+)?(?:all\s+)?(?:direct\s+messages?|dms?|private\s+messages?)$/.test(text)) {
++        return {type: "open_dms"};
++    }
++    if (/^(?:(?:open|go to|show|view)\s+)?(?:my\s+)?mentions?(?:\s+view)?$/.test(text)) {
++        return {type: "open_mentions"};
++    }
++    if (/^(?:(?:open|go to|show|view)\s+)?(?:my\s+)?starred(?:\s+messages?|\s+view)?$/.test(text)) {
++        return {type: "open_starred"};
++    }
++    if (/^(?:(?:open|go to|show|view)\s+)?(?:my\s+)?drafts?(?:\s+view)?$/.test(text)) {
++        return {type: "open_drafts"};
++    }
++    if (/^(?:(?:open|go to|show|view)\s+)?(?:my\s+)?scheduled(?:\s+messages?|\s+view)?$/.test(text)) {
++        return {type: "open_scheduled"};
++    }
++    if (/^(?:(?:open|go to|show|view)\s+)?(?:keyboard\s+)?shortcuts?(?:\s+help)?$/.test(text)) {
++        return {type: "open_shortcuts"};
++    }
++
++    // Settings with optional section lookup.
++    const settings_match = /^(?:(?:open|go to|show|view)\s+)?(?:(.+?)\s+)?settings(?:\s+(.+))?$/.exec(
++        text,
++    );
++    if (settings_match) {
++        const candidate_section = (settings_match[1] ?? settings_match[2] ?? "").trim();
++        const mapped = candidate_section ? SETTINGS_SECTION_MAP.get(candidate_section) : undefined;
++        return mapped ? {type: "open_settings", section: mapped} : {type: "open_settings"};
++    }
++
++    // Channel/stream & topic cycle / unread jumps.
++    if (/^(?:next|skip to next)\s+(?:channel|stream)$/.test(text)) {
++        return {type: "next_channel"};
++    }
++    if (/^(?:previous|prev|last)\s+(?:channel|stream)$/.test(text)) {
++        return {type: "prev_channel"};
++    }
++    if (/^(?:next\s+)?unread\s+followed\s+topic$|^next\s+followed\s+topic$/.test(text)) {
++        return {type: "next_unread_followed_topic"};
++    }
++    if (/^(?:next\s+)?unread\s+topic$|^next\s+topic$/.test(text)) {
++        return {type: "next_unread_topic"};
++    }
++    if (/^(?:next\s+)?unread\s+(?:dm|direct\s+message|private\s+message)$|^next\s+(?:dm|direct\s+message)$/.test(text)) {
++        return {type: "next_unread_dm"};
++    }
++
++    // Open channel + topic: "open engineering topic deployment".
++    const channel_topic_match = /^(?:open|go to|switch to|show|jump to)\s+(?:the\s+)?(?:channel\s+|stream\s+)?(.+?)\s+topic\s+(.+)$/.exec(
++        text,
++    );
++    if (channel_topic_match?.[1] && channel_topic_match[2]) {
++        return {
++            type: "open_channel_topic",
++            channel_query: strip_quotes_and_articles(channel_topic_match[1]),
++            topic_query: strip_quotes_and_articles(channel_topic_match[2]),
++        };
++    }
++
++    // Open DM with a specific person.
++    const dm_match = /^(?:open\s+(?:a\s+)?(?:dm|direct\s+message|chat)\s+(?:with|to)\s+|(?:dm|message)\s+)(.+)$/.exec(
++        text,
++    );
++    if (dm_match?.[1]) {
++        return {
++            type: "open_dm",
++            user_query: strip_quotes_and_articles(dm_match[1]),
++        };
++    }
++
++    // Feed navigation & scrolling (check before generic channel fallback so
++    // "go to top" / "go to bottom" do not parse as channel names).
++    if (/^(?:scroll\s+to\s+top|go\s+to\s+top|jump\s+to\s+top|top\s+of\s+(?:feed|page)|oldest\s+messages?)$/.test(text)) {
++        return {type: "scroll_top"};
++    }
++    if (/^(?:scroll\s+to\s+bottom|go\s+to\s+bottom|jump\s+to\s+bottom|bottom\s+of\s+(?:feed|page)|latest\s+messages?|newest\s+messages?)$/.test(text)) {
++        return {type: "scroll_bottom"};
++    }
++    if (/^(?:page\s+down|scroll\s+down|down)$/.test(text)) {
++        return text === "page down" ? {type: "page_down"} : {type: "scroll_down"};
++    }
++    if (/^(?:page\s+up|scroll\s+up|up)$/.test(text)) {
++        return text === "page up" ? {type: "page_up"} : {type: "scroll_up"};
++    }
++    if (/^(?:next\s+message|move\s+down|select\s+next)$/.test(text)) {
++        return {type: "next_message"};
++    }
++    if (/^(?:previous\s+message|prev\s+message|move\s+up|select\s+previous)$/.test(text)) {
++        return {type: "prev_message"};
++    }
++
++    // Message actions.
++    if (/^(?:new\s+message|compose(?:\s+message|\s+new)?|start\s+compose|open\s+compose)$/.test(text)) {
++        return {type: "compose_new"};
++    }
++    if (/^(?:reply\s+privately|private\s+reply|dm\s+sender|reply\s+in\s+dm)$/.test(text)) {
++        return {type: "reply_private"};
++    }
++    if (/^(?:reply|respond|reply\s+to\s+(?:this|message))$/.test(text)) {
++        return {type: "reply"};
++    }
++    if (/^(?:star|unstar|toggle\s+star|star\s+(?:this|message)|bookmark(?:\s+message)?)$/.test(text)) {
++        return {type: "star_message"};
++    }
++    if (/^mark\s+all\s+(?:messages?\s+)?(?:as\s+)?read$/.test(text)) {
++        return {type: "mark_all_read"};
++    }
++    if (/^mark\s+(?:this\s+|current\s+|narrow\s+|view\s+)?(?:messages?\s+)?(?:as\s+)?read$/.test(text)) {
++        return {type: "mark_narrow_read"};
++    }
++
++    // Sidebars.
++    const left_sidebar_match = /^(toggle|show|open|hide|close)\s+(?:the\s+)?left\s+sidebar$/.exec(
++        text,
++    );
++    if (left_sidebar_match?.[1]) {
++        const verb = left_sidebar_match[1];
++        if (verb === "show" || verb === "open") {
++            return {type: "toggle_left_sidebar", state: "show"};
++        }
++        if (verb === "hide" || verb === "close") {
++            return {type: "toggle_left_sidebar", state: "hide"};
++        }
++        return {type: "toggle_left_sidebar"};
++    }
++    const right_sidebar_match = /^(toggle|show|open|hide|close)\s+(?:the\s+)?(?:right\s+sidebar|user\s+list)$/.exec(
++        text,
++    );
++    if (right_sidebar_match?.[1]) {
++        const verb = right_sidebar_match[1];
++        if (verb === "show" || verb === "open") {
++            return {type: "toggle_right_sidebar", state: "show"};
++        }
++        if (verb === "hide" || verb === "close") {
++            return {type: "toggle_right_sidebar", state: "hide"};
++        }
++        return {type: "toggle_right_sidebar"};
++    }
++
++    // Theme switching.
++    if (/^(?:(?:set|switch\s+to|enable)\s+)?dark\s+(?:mode|theme)$/.test(text)) {
++        return {type: "set_theme", mode: "dark"};
++    }
++    if (/^(?:(?:set|switch\s+to|enable)\s+)?light\s+(?:mode|theme)$/.test(text)) {
++        return {type: "set_theme", mode: "light"};
++    }
++    if (/^(?:(?:set|switch\s+to|enable)\s+)?(?:auto|automatic|system)\s+(?:mode|theme)$/.test(text)) {
++        return {type: "set_theme", mode: "automatic"};
++    }
++
++    // Generic channel/stream fallback — kept last so explicit commands like
++    // "go to top", "open compose", or "show left sidebar" always win.
++    const channel_match = /^(?:open|go to|switch to|show|jump to)\s+(?:the\s+)?(?:channel\s+|stream\s+)?(.+)$/.exec(
++        text,
++    );
++    if (channel_match?.[1]) {
++        const cleaned_channel = strip_quotes_and_articles(channel_match[1])
++            .replace(/\s+(?:channel|stream)$/, "")
++            .trim();
++        if (cleaned_channel) {
++            return {
++                type: "open_channel",
++                channel_query: cleaned_channel,
++            };
++        }
++    }
++
++    return {type: "unknown", raw};
++}
++
++function extract_original_tail(raw: string, normalized_tail: string): string {
++    const trimmed = raw.trim().replace(/[.!?,;:]+$/g, "");
++    const lower = trimmed.toLowerCase();
++    const index = lower.lastIndexOf(normalized_tail.toLowerCase());
++    if (index === -1) {
++        return normalized_tail;
++    }
++    return trimmed.slice(index, index + normalized_tail.length).trim();
++}
++
++export function levenshtein_distance(a: string, b: string): number {
++    const m = a.length;
++    const n = b.length;
++    if (m === 0) {
++        return n;
++    }
++    if (n === 0) {
++        return m;
++    }
++
++    const prev: number[] = Array.from({length: n + 1}, (_v, i) => i);
++    const curr: number[] = new Array<number>(n + 1).fill(0);
++
++    for (let i = 1; i <= m; i += 1) {
++        curr[0] = i;
++        for (let j = 1; j <= n; j += 1) {
++            const cost = a[i - 1] === b[j - 1] ? 0 : 1;
++            const deletion = (prev[j] ?? 0) + 1;
++            const insertion = (curr[j - 1] ?? 0) + 1;
++            const substitution = (prev[j - 1] ?? 0) + cost;
++            curr[j] = Math.min(deletion, insertion, substitution);
++        }
++        for (let j = 0; j <= n; j += 1) {
++            prev[j] = curr[j] ?? 0;
++        }
++    }
++
++    return prev[n] ?? 0;
++}
++
++const SOUNDEX_MAP: Record<string, string> = {
++    b: "1",
++    f: "1",
++    p: "1",
++    v: "1",
++    c: "2",
++    g: "2",
++    j: "2",
++    k: "2",
++    q: "2",
++    s: "2",
++    x: "2",
++    z: "2",
++    d: "3",
++    t: "3",
++    l: "4",
++    m: "5",
++    n: "5",
++    r: "6",
++};
++
++export function soundex(value: string): string {
++    const cleaned = value.toLowerCase().replace(/[^a-z]/g, "");
++    if (!cleaned) {
++        return "";
++    }
++    const first = cleaned[0]!;
++    let result = first.toUpperCase();
++    let prev_code = SOUNDEX_MAP[first] ?? "";
++
++    for (let i = 1; i < cleaned.length && result.length < 4; i += 1) {
++        const ch = cleaned[i]!;
++        const code = SOUNDEX_MAP[ch] ?? "";
++        if (code && code !== prev_code) {
++            result += code;
++        }
++        prev_code = code;
++    }
++
++    return result.padEnd(4, "0");
++}
++
++function token_set_overlap(query: string, candidate: string): number {
++    const query_tokens = query.split(/[\s\-_]+/).filter(Boolean);
++    const candidate_tokens = candidate.split(/[\s\-_]+/).filter(Boolean);
++    if (query_tokens.length === 0 || candidate_tokens.length === 0) {
++        return 0;
++    }
++    const candidate_set = new Set(candidate_tokens);
++    let matches = 0;
++    for (const token of query_tokens) {
++        if (candidate_set.has(token)) {
++            matches += 1;
++        }
++    }
++    return matches / Math.max(query_tokens.length, candidate_tokens.length);
++}
++
++export function score_fuzzy_match(query_raw: string, candidate_raw: string): number {
++    const query = query_raw.trim().toLowerCase();
++    const candidate = candidate_raw.trim().toLowerCase();
++    if (!query || !candidate) {
++        return 0;
++    }
++    if (query === candidate) {
++        return 1;
++    }
++    if (candidate.startsWith(query)) {
++        return Math.min(0.96, 0.8 + 0.16 * (query.length / candidate.length));
++    }
++    if (candidate.includes(query)) {
++        return Math.min(0.88, 0.68 + 0.2 * (query.length / candidate.length));
++    }
++
++    const max_len = Math.max(query.length, candidate.length);
++    const lev_sim = 1 - levenshtein_distance(query, candidate) / max_len;
++    const overlap = token_set_overlap(query, candidate);
++    const soundex_bonus = soundex(query) !== "" && soundex(query) === soundex(candidate) ? 0.15 : 0;
++    const whole_score = Math.min(0.9, 0.65 * lev_sim + 0.35 * overlap + soundex_bonus);
++
++    // Per-token fuzzy/phonetic matching handles first-name DM queries like
++    // "Sarah" matching "Sara Ahmed".
++    const query_tokens = query.split(/[\s\-_]+/).filter(Boolean);
++    const candidate_tokens = candidate.split(/[\s\-_]+/).filter(Boolean);
++    let token_score = 0;
++    if (query_tokens.length > 0 && candidate_tokens.length > 0) {
++        let sum = 0;
++        for (const qt of query_tokens) {
++            let best_qt = 0;
++            const qt_soundex = soundex(qt);
++            for (const ct of candidate_tokens) {
++                if (qt === ct) {
++                    best_qt = 1;
++                    break;
++                }
++                const t_max = Math.max(qt.length, ct.length);
++                const t_lev = 1 - levenshtein_distance(qt, ct) / t_max;
++                const t_soundex = qt_soundex !== "" && qt_soundex === soundex(ct) ? 0.15 : 0;
++                const candidate_score = Math.min(0.92, t_lev + t_soundex);
++                if (candidate_score > best_qt) {
++                    best_qt = candidate_score;
++                }
++            }
++            sum += best_qt;
++        }
++        // Slightly discount multi-token partial matches so exact full-name matches win.
++        token_score = (sum / query_tokens.length) * 0.85;
++    }
++
++    return Math.max(whole_score, token_score);
++}
++
++export function find_best_match<T extends FuzzyCandidate>(
++    query: string,
++    candidates: T[],
++    min_score = 0.45,
++): FuzzyMatch<T> | undefined {
++    let best: FuzzyMatch<T> | undefined;
++    for (const item of candidates) {
++        const score = score_fuzzy_match(query, item.name);
++        if (score >= min_score && (best === undefined || score > best.score)) {
++            best = {item, score};
++        }
++    }
++    return best;
++}
++
++export function find_best_string_match(
++    query: string,
++    candidates: string[],
++    min_score = 0.45,
++): {value: string; score: number} | undefined {
++    let best: {value: string; score: number} | undefined;
++    for (const value of candidates) {
++        const score = score_fuzzy_match(query, value);
++        if (score >= min_score && (best === undefined || score > best.score)) {
++            best = {value, score};
++        }
++    }
++    return best;
++}
+diff --git a/web/styles/voice_nav.css b/web/styles/voice_nav.css
+new file mode 100644
+index 0000000..d04190b
+--- /dev/null
++++ b/web/styles/voice_nav.css
+@@ -0,0 +1,209 @@
++.voice-nav-hud {
++    position: fixed;
++    right: 16px;
++    bottom: 16px;
++    z-index: 1050;
++    width: 320px;
++    max-width: calc(100vw - 32px);
++    background-color: var(--color-background-modal, var(--color-background));
++    color: var(--color-text-default);
++    border: 1px solid var(--color-border-modal, hsl(0deg 0% 50% / 30%));
++    border-radius: 10px;
++    box-shadow: 0 8px 24px hsl(0deg 0% 0% / 18%);
++    font-size: 13px;
++    overflow: hidden;
++}
++
++.voice-nav-hud.hidden-by-default,
++.voice-nav-hidden {
++    display: none;
++}
++
++.voice-nav-header {
++    display: flex;
++    align-items: center;
++    justify-content: space-between;
++    padding: 8px 10px;
++    border-bottom: 1px solid var(--color-border-modal, hsl(0deg 0% 50% / 20%));
++}
++
++.voice-nav-title-group {
++    display: flex;
++    align-items: center;
++    gap: 8px;
++    font-weight: 600;
++}
++
++.voice-nav-indicator {
++    width: 9px;
++    height: 9px;
++    border-radius: 50%;
++    background-color: hsl(0deg 0% 55%);
++    flex-shrink: 0;
++}
++
++.voice-nav-hud.is-listening .voice-nav-indicator {
++    background-color: hsl(0deg 78% 52%);
++    box-shadow: 0 0 0 0 hsl(0deg 78% 52% / 55%);
++    animation: voice-nav-pulse 1.4s infinite;
++}
++
++@keyframes voice-nav-pulse {
++    0% {
++        box-shadow: 0 0 0 0 hsl(0deg 78% 52% / 55%);
++    }
++
++    70% {
++        box-shadow: 0 0 0 8px hsl(0deg 78% 52% / 0%);
++    }
++
++    100% {
++        box-shadow: 0 0 0 0 hsl(0deg 78% 52% / 0%);
++    }
++}
++
++@media (prefers-reduced-motion: reduce) {
++    .voice-nav-hud.is-listening .voice-nav-indicator {
++        animation: none;
++    }
++}
++
++.voice-nav-header-actions {
++    display: flex;
++    align-items: center;
++    gap: 4px;
++}
++
++.voice-nav-icon-btn {
++    border: none;
++    background: transparent;
++    color: var(--color-text-default);
++    opacity: 0.78;
++    padding: 4px 6px;
++    border-radius: 4px;
++    cursor: pointer;
++    line-height: 1;
++}
++
++.voice-nav-icon-btn:hover,
++.voice-nav-icon-btn:focus-visible {
++    opacity: 1;
++    background-color: hsl(0deg 0% 50% / 14%);
++}
++
++.voice-nav-icon-btn[aria-pressed="true"] {
++    opacity: 1;
++    color: hsl(212deg 80% 52%);
++}
++
++.voice-nav-body {
++    padding: 10px;
++    display: flex;
++    flex-direction: column;
++    gap: 8px;
++}
++
++.voice-nav-mic-btn {
++    display: inline-flex;
++    align-items: center;
++    justify-content: center;
++    gap: 8px;
++    padding: 8px 12px;
++    border-radius: 6px;
++    border: 1px solid hsl(212deg 70% 48% / 50%);
++    background-color: hsl(212deg 78% 50%);
++    color: hsl(0deg 0% 100%);
++    font-weight: 600;
++    cursor: pointer;
++}
++
++.voice-nav-hud.is-listening .voice-nav-mic-btn {
++    border-color: hsl(0deg 70% 48% / 60%);
++    background-color: hsl(0deg 72% 48%);
++}
++
++.voice-nav-status-area {
++    display: flex;
++    flex-direction: column;
++    gap: 4px;
++}
++
++.voice-nav-transcript {
++    font-style: italic;
++    opacity: 0.85;
++    min-height: 1em;
++    word-break: break-word;
++}
++
++.voice-nav-status-message {
++    font-weight: 500;
++    word-break: break-word;
++}
++
++.voice-nav-status-message.is-error {
++    color: hsl(0deg 72% 48%);
++}
++
++.voice-nav-confirm-bar {
++    padding: 8px;
++    border-radius: 6px;
++    background-color: hsl(38deg 92% 50% / 14%);
++    border: 1px solid hsl(38deg 92% 45% / 45%);
++    display: flex;
++    flex-direction: column;
++    gap: 6px;
++}
++
++.voice-nav-confirm-actions {
++    display: flex;
++    gap: 6px;
++}
++
++.voice-nav-confirm-btn,
++.voice-nav-cancel-btn {
++    flex: 1;
++    padding: 5px 8px;
++    border-radius: 4px;
++    border: 1px solid transparent;
++    cursor: pointer;
++    font-weight: 600;
++}
++
++.voice-nav-confirm-btn {
++    background-color: hsl(142deg 60% 38%);
++    color: hsl(0deg 0% 100%);
++}
++
++.voice-nav-cancel-btn {
++    background-color: hsl(0deg 0% 50% / 18%);
++    color: var(--color-text-default);
++}
++
++.voice-nav-help-panel {
++    max-height: 210px;
++    overflow-y: auto;
++    border-top: 1px solid var(--color-border-modal, hsl(0deg 0% 50% / 20%));
++    padding-top: 8px;
++}
++
++.voice-nav-help-group + .voice-nav-help-group {
++    margin-top: 8px;
++}
++
++.voice-nav-help-category {
++    font-weight: 600;
++    font-size: 12px;
++    opacity: 0.85;
++    margin-bottom: 2px;
++}
++
++.voice-nav-help-list {
++    margin: 0;
++    padding-left: 16px;
++    font-size: 12px;
++    opacity: 0.9;
++}
++
++#voice-nav-toggle-button.is-listening {
++    color: hsl(0deg 78% 52%);
++}
+diff --git a/web/templates/navbar.hbs b/web/templates/navbar.hbs
+index 717da21..99e261f 100644
+--- a/web/templates/navbar.hbs
++++ b/web/templates/navbar.hbs
+@@ -43,6 +43,11 @@
+                     {{t 'Log in' }}
+                 </a>
+             </div>
++            <div id="voice-nav-menu" class="navbar-item">
++                <a id="voice-nav-toggle-button" class="header-button" tabindex="0" role="button" aria-label="{{t 'Toggle voice navigation (Alt+V)' }}" aria-pressed="false" title="{{t 'Voice navigation (Alt+V)' }}">
++                    <i class="fa fa-microphone" aria-hidden="true"></i>
++                </a>
++            </div>
+             <div id="help-menu" class="navbar-item">
+                 <a class="header-button tippy-zulip-delayed-tooltip" tabindex="0" role="button" data-tooltip-template-id="help-menu-tooltip-template" aria-label="{{t 'Help menu' }}">
+                     <i class="zulip-icon zulip-icon-help-bigger" aria-hidden="true"></i>
+diff --git a/web/templates/voice_nav_hud.hbs b/web/templates/voice_nav_hud.hbs
+new file mode 100644
+index 0000000..84179ea
+--- /dev/null
++++ b/web/templates/voice_nav_hud.hbs
+@@ -0,0 +1,55 @@
++<div id="voice-nav-hud" class="voice-nav-hud hidden-by-default" role="region" aria-label="{{t 'Voice navigation controls' }}">
++    <div class="voice-nav-header">
++        <div class="voice-nav-title-group">
++            <span class="voice-nav-indicator" aria-hidden="true"></span>
++            <span class="voice-nav-title">{{t 'Voice Navigation' }}</span>
++        </div>
++        <div class="voice-nav-header-actions">
++            <button type="button" class="voice-nav-icon-btn voice-nav-tts-toggle" aria-label="{{t 'Toggle spoken feedback' }}" aria-pressed="true" title="{{t 'Toggle spoken feedback' }}">
++                <i class="fa fa-volume-up" aria-hidden="true"></i>
++            </button>
++            <button type="button" class="voice-nav-icon-btn voice-nav-continuous-toggle" aria-label="{{t 'Toggle continuous listening' }}" aria-pressed="false" title="{{t 'Continuous listening' }}">
++                <i class="fa fa-refresh" aria-hidden="true"></i>
++            </button>
++            <button type="button" class="voice-nav-icon-btn voice-nav-help-toggle" aria-label="{{t 'Toggle voice command list' }}" aria-expanded="false" title="{{t 'Voice commands' }}">
++                <i class="fa fa-question-circle" aria-hidden="true"></i>
++            </button>
++            <button type="button" class="voice-nav-icon-btn voice-nav-close-btn" aria-label="{{t 'Close voice navigation' }}" title="{{t 'Close (Alt+V)' }}">
++                <i class="zulip-icon zulip-icon-close" aria-hidden="true"></i>
++            </button>
++        </div>
++    </div>
++
++    <div class="voice-nav-body">
++        <button type="button" class="voice-nav-mic-btn" aria-pressed="false">
++            <i class="fa fa-microphone" aria-hidden="true"></i>
++            <span class="voice-nav-mic-label">{{t 'Start listening' }}</span>
++        </button>
++
++        <div class="voice-nav-status-area" aria-live="polite" aria-atomic="true">
++            <div class="voice-nav-transcript"></div>
++            <div class="voice-nav-status-message">{{t 'Press Alt+V or click Start listening.' }}</div>
++        </div>
++
++        <div class="voice-nav-confirm-bar voice-nav-hidden" role="alertdialog" aria-label="{{t 'Confirm voice action' }}">
++            <div class="voice-nav-confirm-text"></div>
++            <div class="voice-nav-confirm-actions">
++                <button type="button" class="voice-nav-confirm-btn">{{t 'Confirm' }}</button>
++                <button type="button" class="voice-nav-cancel-btn">{{t 'Cancel' }}</button>
++            </div>
++        </div>
++
++        <div class="voice-nav-help-panel voice-nav-hidden">
++            {{#each help_groups}}
++                <div class="voice-nav-help-group">
++                    <div class="voice-nav-help-category">{{this.category}}</div>
++                    <ul class="voice-nav-help-list">
++                        {{#each this.examples}}
++                            <li>{{this}}</li>
++                        {{/each}}
++                    </ul>
++                </div>
++            {{/each}}
++        </div>
++    </div>
++</div>
+diff --git a/web/tests/voice_nav.test.ts b/web/tests/voice_nav.test.ts
+new file mode 100644
+index 0000000..00da61c
+--- /dev/null
++++ b/web/tests/voice_nav.test.ts
+@@ -0,0 +1,328 @@
++import assert from "node:assert/strict";
++import {describe, it} from "node:test";
++
++import {VoiceNavController} from "../src/voice_nav_controller.ts";
++import type {VoiceNavAdapter} from "../src/voice_nav_controller.ts";
++import {
++    find_best_match,
++    find_best_string_match,
++    levenshtein_distance,
++    normalize_transcript,
++    parse_voice_command,
++    requires_confirmation,
++    score_fuzzy_match,
++    soundex,
++} from "../src/voice_nav_parser.ts";
++import type {ThemeMode} from "../src/voice_nav_parser.ts";
++
++function create_mock_adapter(options?: {
++    now?: () => number;
++    send_result?: boolean;
++    star_result?: boolean;
++    mark_narrow_result?: boolean;
++}): {adapter: VoiceNavAdapter; calls: Array<{method: string; args: unknown[]}>} {
++    const calls: Array<{method: string; args: unknown[]}> = [];
++    const record = (method: string, ...args: unknown[]): void => {
++        calls.push({method, args});
++    };
++
++    const channels = [
++        {id: 1, name: "general"},
++        {id: 2, name: "engineering"},
++        {id: 3, name: "design-team"},
++        {id: 4, name: "announcements"},
++    ];
++    const users = [
++        {id: 10, name: "Alice Johnson"},
++        {id: 11, name: "Bob Smith"},
++        {id: 12, name: "Sara Ahmed"},
++    ];
++    const topics_by_channel: Record<number, string[]> = {
++        1: ["welcome", "weekly standup"],
++        2: ["deployment pipeline", "bug triage", "release checklist"],
++        3: ["color tokens", "accessibility audit"],
++    };
++
++    const adapter: VoiceNavAdapter = {
++        go_to_location: (hash: string) => record("go_to_location", hash),
++        show_channel: (stream_id: number) => record("show_channel", stream_id),
++        show_channel_topic: (stream_id: number, topic: string) =>
++            record("show_channel_topic", stream_id, topic),
++        show_dm: (user_id: number) => record("show_dm", user_id),
++        get_channels: () => channels,
++        get_users: () => users,
++        get_topics: (stream_id: number) => topics_by_channel[stream_id] ?? [],
++        stream_cycle_forward: () => record("stream_cycle_forward"),
++        stream_cycle_backward: () => record("stream_cycle_backward"),
++        next_unread_topic: (only_followed_topics: boolean) =>
++            record("next_unread_topic", only_followed_topics),
++        next_unread_dm: () => record("next_unread_dm"),
++        next_message: () => record("next_message"),
++        prev_message: () => record("prev_message"),
++        page_down: () => record("page_down"),
++        page_up: () => record("page_up"),
++        scroll_top: () => record("scroll_top"),
++        scroll_bottom: () => record("scroll_bottom"),
++        open_compose: () => record("open_compose"),
++        reply: (private_reply: boolean) => record("reply", private_reply),
++        start_dm_compose: (user_id: number, text: string) =>
++            record("start_dm_compose", user_id, text),
++        dictate: (text: string) => record("dictate", text),
++        send_message: () => {
++            record("send_message");
++            return options?.send_result ?? true;
++        },
++        cancel_compose: () => record("cancel_compose"),
++        star_selected_message: () => {
++            record("star_selected_message");
++            return options?.star_result ?? true;
++        },
++        mark_narrow_as_read: () => {
++            record("mark_narrow_as_read");
++            return options?.mark_narrow_result ?? true;
++        },
++        mark_all_as_read: () => record("mark_all_as_read"),
++        search: (query: string) => record("search", query),
++        open_search: () => record("open_search"),
++        clear_search: () => record("clear_search"),
++        toggle_left_sidebar: (state?: "show" | "hide") => record("toggle_left_sidebar", state),
++        toggle_right_sidebar: (state?: "show" | "hide") => record("toggle_right_sidebar", state),
++        set_theme: (mode: ThemeMode) => record("set_theme", mode),
++        close_overlay: () => record("close_overlay"),
++        show_help: () => record("show_help"),
++        stop_listening: () => record("stop_listening"),
++        ...(options?.now ? {now: options.now} : {}),
++    };
++
++    return {adapter, calls};
++}
++
++describe("voice_nav_parser", () => {
++    it("normalizes wake words, polite fillers, and trailing punctuation", () => {
++        assert.equal(normalize_transcript("  Hey Zulip, could you please open inbox? "), "open inbox");
++        assert.equal(normalize_transcript("OK Zulip, kindly search for bugs!"), "search for bugs");
++        assert.equal(normalize_transcript("Zulip dark mode."), "dark mode");
++    });
++
++    it("parses primary Zulip view commands", () => {
++        assert.deepEqual(parse_voice_command("open inbox"), {type: "open_inbox"});
++        assert.deepEqual(parse_voice_command("recent conversations"), {type: "open_recent"});
++        assert.deepEqual(parse_voice_command("go to combined feed"), {type: "open_feed"});
++        assert.deepEqual(parse_voice_command("show direct messages"), {type: "open_dms"});
++        assert.deepEqual(parse_voice_command("my mentions"), {type: "open_mentions"});
++        assert.deepEqual(parse_voice_command("starred messages"), {type: "open_starred"});
++        assert.deepEqual(parse_voice_command("drafts"), {type: "open_drafts"});
++        assert.deepEqual(parse_voice_command("scheduled messages"), {type: "open_scheduled"});
++        assert.deepEqual(parse_voice_command("keyboard shortcuts"), {type: "open_shortcuts"});
++    });
++
++    it("parses settings commands with optional sections", () => {
++        assert.deepEqual(parse_voice_command("open settings"), {type: "open_settings"});
++        assert.deepEqual(parse_voice_command("notification settings"), {
++            type: "open_settings",
++            section: "notifications",
++        });
++        assert.deepEqual(parse_voice_command("go to dark theme settings"), {
++            type: "open_settings",
++        });
++        assert.deepEqual(parse_voice_command("settings privacy"), {
++            type: "open_settings",
++            section: "account-and-privacy",
++        });
++    });
++
++    it("parses channel, topic, DM, dictation, and search intents with preserved casing", () => {
++        assert.deepEqual(parse_voice_command("go to the engineering channel"), {
++            type: "open_channel",
++            channel_query: "engineering",
++        });
++        assert.deepEqual(parse_voice_command("open engineering topic deployment pipeline"), {
++            type: "open_channel_topic",
++            channel_query: "engineering",
++            topic_query: "deployment pipeline",
++        });
++        assert.deepEqual(parse_voice_command("open DM with Alice"), {
++            type: "open_dm",
++            user_query: "alice",
++        });
++        assert.deepEqual(parse_voice_command("message Bob saying Running 10 min late!"), {
++            type: "message_user",
++            user_query: "bob",
++            text: "Running 10 min late",
++        });
++        assert.deepEqual(parse_voice_command("type Hello Team, PR is ready."), {
++            type: "dictate",
++            text: "Hello Team, PR is ready",
++        });
++        assert.deepEqual(parse_voice_command("search for OAuth2 Callback"), {
++            type: "search",
++            query: "OAuth2 Callback",
++        });
++    });
++
++    it("parses scrolling, compose, sidebar, theme, and safety commands", () => {
++        assert.deepEqual(parse_voice_command("page down"), {type: "page_down"});
++        assert.deepEqual(parse_voice_command("scroll down"), {type: "scroll_down"});
++        assert.deepEqual(parse_voice_command("go to top"), {type: "scroll_top"});
++        assert.deepEqual(parse_voice_command("go to bottom"), {type: "scroll_bottom"});
++        assert.deepEqual(parse_voice_command("next message"), {type: "next_message"});
++        assert.deepEqual(parse_voice_command("previous message"), {type: "prev_message"});
++        assert.deepEqual(parse_voice_command("new message"), {type: "compose_new"});
++        assert.deepEqual(parse_voice_command("open compose"), {type: "compose_new"});
++        assert.deepEqual(parse_voice_command("reply privately"), {type: "reply_private"});
++        assert.deepEqual(parse_voice_command("hide right sidebar"), {
++            type: "toggle_right_sidebar",
++            state: "hide",
++        });
++        assert.deepEqual(parse_voice_command("show left sidebar"), {
++            type: "toggle_left_sidebar",
++            state: "show",
++        });
++        assert.deepEqual(parse_voice_command("toggle left sidebar"), {
++            type: "toggle_left_sidebar",
++        });
++        assert.deepEqual(parse_voice_command("dark mode"), {type: "set_theme", mode: "dark"});
++        assert.deepEqual(parse_voice_command("switch to dark mode"), {
++            type: "set_theme",
++            mode: "dark",
++        });
++        assert.deepEqual(parse_voice_command("light theme"), {type: "set_theme", mode: "light"});
++        assert.deepEqual(parse_voice_command("automatic mode"), {
++            type: "set_theme",
++            mode: "automatic",
++        });
++        assert.deepEqual(parse_voice_command("stop listening"), {type: "stop_listening"});
++        assert.deepEqual(parse_voice_command("confirm"), {type: "confirm"});
++        assert.deepEqual(parse_voice_command("cancel"), {type: "cancel"});
++        assert.equal(requires_confirmation({type: "send_message"}), true);
++        assert.equal(requires_confirmation({type: "mark_all_read"}), true);
++        assert.equal(requires_confirmation({type: "mark_narrow_read"}), true);
++        assert.equal(requires_confirmation({type: "open_inbox"}), false);
++    });
++
++    it("returns unknown for empty or unrecognized input", () => {
++        assert.deepEqual(parse_voice_command("   "), {type: "unknown", raw: "   "});
++        assert.deepEqual(parse_voice_command("make me a sandwich"), {
++            type: "unknown",
++            raw: "make me a sandwich",
++        });
++    });
++
++    it("computes Levenshtein, Soundex, and fuzzy channel/topic matches", () => {
++        assert.equal(levenshtein_distance("general", "genral"), 1);
++        assert.equal(soundex("Sara"), soundex("Sarah"));
++        assert.ok(score_fuzzy_match("enginerng", "engineering") > 0.65);
++
++        const best_channel = find_best_match("enginerng", [
++            {id: 1, name: "general"},
++            {id: 2, name: "engineering"},
++        ]);
++        assert.equal(best_channel?.item.name, "engineering");
++
++        const best_topic = find_best_string_match("deploy pipeline", [
++            "bug triage",
++            "deployment pipeline",
++        ]);
++        assert.equal(best_topic?.value, "deployment pipeline");
++    });
++});
++
++describe("VoiceNavController", () => {
++    it("routes navigation, channel, topic, DM, and UI commands to adapter", () => {
++        const {adapter, calls} = create_mock_adapter();
++        const controller = new VoiceNavController(adapter);
++
++        assert.equal(controller.handle_transcript("open inbox").ok, true);
++        assert.equal(controller.handle_transcript("go to enginerng").ok, true);
++        assert.equal(controller.handle_transcript("open engineering topic deploy pipeline").ok, true);
++        assert.equal(controller.handle_transcript("open DM with Sarah").ok, true);
++        assert.equal(controller.handle_transcript("next unread followed topic").ok, true);
++        assert.equal(controller.handle_transcript("dark mode").ok, true);
++        assert.equal(controller.handle_transcript("search for release notes").ok, true);
++
++        assert.deepEqual(calls, [
++            {method: "go_to_location", args: ["#inbox"]},
++            {method: "show_channel", args: [2]},
++            {method: "show_channel_topic", args: [2, "deployment pipeline"]},
++            {method: "show_dm", args: [12]},
++            {method: "next_unread_topic", args: [true]},
++            {method: "set_theme", args: ["dark"]},
++            {method: "search", args: ["release notes"]},
++        ]);
++    });
++
++    it("drafts DM without sending automatically when using message user command", () => {
++        const {adapter, calls} = create_mock_adapter();
++        const controller = new VoiceNavController(adapter);
++
++        const result = controller.handle_transcript("message Alice saying On my way");
++        assert.equal(result.ok, true);
++        assert.deepEqual(calls, [{method: "start_dm_compose", args: [10, "On my way"]}]);
++    });
++
++    it("guards send_message and mark_all_read behind confirmation", () => {
++        const {adapter, calls} = create_mock_adapter();
++        const controller = new VoiceNavController(adapter);
++
++        const send_prompt = controller.handle_transcript("send message");
++        assert.equal(send_prompt.ok, true);
++        assert.equal(send_prompt.needs_confirmation, true);
++        assert.equal(calls.length, 0);
++
++        const cancelled = controller.handle_transcript("cancel");
++        assert.equal(cancelled.ok, true);
++        assert.equal(calls.length, 0);
++        assert.equal(controller.get_pending_confirmation(), undefined);
++
++        const mark_prompt = controller.handle_transcript("mark all as read");
++        assert.equal(mark_prompt.needs_confirmation, true);
++        const confirmed = controller.handle_transcript("confirm");
++        assert.equal(confirmed.ok, true);
++        assert.deepEqual(calls, [{method: "mark_all_as_read", args: []}]);
++    });
++
++    it("expires pending confirmation after TTL", () => {
++        let fake_now = 1_000;
++        const {adapter, calls} = create_mock_adapter({now: () => fake_now});
++        const controller = new VoiceNavController(adapter, 5_000);
++
++        controller.handle_transcript("send message");
++        assert.ok(controller.get_pending_confirmation());
++
++        fake_now += 6_000;
++        assert.equal(controller.get_pending_confirmation(), undefined);
++
++        const result = controller.handle_transcript("confirm");
++        assert.equal(result.ok, false);
++        assert.equal(calls.length, 0);
++    });
++
++    it("reports helpful failures when fuzzy target is missing or action fails", () => {
++        const {adapter} = create_mock_adapter({send_result: false, star_result: false});
++        const controller = new VoiceNavController(adapter);
++
++        const missing_channel = controller.handle_transcript("go to zzzzzzzzz");
++        assert.equal(missing_channel.ok, false);
++
++        const missing_user = controller.handle_transcript("open DM with nobodyxyz");
++        assert.equal(missing_user.ok, false);
++
++        const no_star = controller.handle_transcript("star message");
++        assert.equal(no_star.ok, false);
++
++        controller.handle_transcript("send message");
++        const failed_send = controller.handle_transcript("confirm");
++        assert.equal(failed_send.ok, false);
++    });
++
++    it("handles stop listening by clearing pending confirmation and calling adapter", () => {
++        const {adapter, calls} = create_mock_adapter();
++        const controller = new VoiceNavController(adapter);
++
++        controller.handle_transcript("mark all as read");
++        const stop_result = controller.handle_transcript("stop listening");
++        assert.equal(stop_result.ok, true);
++        assert.equal(controller.get_pending_confirmation(), undefined);
++        assert.deepEqual(calls, [{method: "stop_listening", args: []}]);
++    });
++});
+-- 
+2.56.1.windows.1
+

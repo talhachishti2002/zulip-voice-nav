@@ -1,0 +1,209 @@
+.voice-nav-hud {
+    position: fixed;
+    right: 16px;
+    bottom: 16px;
+    z-index: 1050;
+    width: 320px;
+    max-width: calc(100vw - 32px);
+    background-color: var(--color-background-modal, var(--color-background));
+    color: var(--color-text-default);
+    border: 1px solid var(--color-border-modal, hsl(0deg 0% 50% / 30%));
+    border-radius: 10px;
+    box-shadow: 0 8px 24px hsl(0deg 0% 0% / 18%);
+    font-size: 13px;
+    overflow: hidden;
+}
+
+.voice-nav-hud.hidden-by-default,
+.voice-nav-hidden {
+    display: none;
+}
+
+.voice-nav-header {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding: 8px 10px;
+    border-bottom: 1px solid var(--color-border-modal, hsl(0deg 0% 50% / 20%));
+}
+
+.voice-nav-title-group {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    font-weight: 600;
+}
+
+.voice-nav-indicator {
+    width: 9px;
+    height: 9px;
+    border-radius: 50%;
+    background-color: hsl(0deg 0% 55%);
+    flex-shrink: 0;
+}
+
+.voice-nav-hud.is-listening .voice-nav-indicator {
+    background-color: hsl(0deg 78% 52%);
+    box-shadow: 0 0 0 0 hsl(0deg 78% 52% / 55%);
+    animation: voice-nav-pulse 1.4s infinite;
+}
+
+@keyframes voice-nav-pulse {
+    0% {
+        box-shadow: 0 0 0 0 hsl(0deg 78% 52% / 55%);
+    }
+
+    70% {
+        box-shadow: 0 0 0 8px hsl(0deg 78% 52% / 0%);
+    }
+
+    100% {
+        box-shadow: 0 0 0 0 hsl(0deg 78% 52% / 0%);
+    }
+}
+
+@media (prefers-reduced-motion: reduce) {
+    .voice-nav-hud.is-listening .voice-nav-indicator {
+        animation: none;
+    }
+}
+
+.voice-nav-header-actions {
+    display: flex;
+    align-items: center;
+    gap: 4px;
+}
+
+.voice-nav-icon-btn {
+    border: none;
+    background: transparent;
+    color: var(--color-text-default);
+    opacity: 0.78;
+    padding: 4px 6px;
+    border-radius: 4px;
+    cursor: pointer;
+    line-height: 1;
+}
+
+.voice-nav-icon-btn:hover,
+.voice-nav-icon-btn:focus-visible {
+    opacity: 1;
+    background-color: hsl(0deg 0% 50% / 14%);
+}
+
+.voice-nav-icon-btn[aria-pressed="true"] {
+    opacity: 1;
+    color: hsl(212deg 80% 52%);
+}
+
+.voice-nav-body {
+    padding: 10px;
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+}
+
+.voice-nav-mic-btn {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 8px;
+    padding: 8px 12px;
+    border-radius: 6px;
+    border: 1px solid hsl(212deg 70% 48% / 50%);
+    background-color: hsl(212deg 78% 50%);
+    color: hsl(0deg 0% 100%);
+    font-weight: 600;
+    cursor: pointer;
+}
+
+.voice-nav-hud.is-listening .voice-nav-mic-btn {
+    border-color: hsl(0deg 70% 48% / 60%);
+    background-color: hsl(0deg 72% 48%);
+}
+
+.voice-nav-status-area {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+}
+
+.voice-nav-transcript {
+    font-style: italic;
+    opacity: 0.85;
+    min-height: 1em;
+    word-break: break-word;
+}
+
+.voice-nav-status-message {
+    font-weight: 500;
+    word-break: break-word;
+}
+
+.voice-nav-status-message.is-error {
+    color: hsl(0deg 72% 48%);
+}
+
+.voice-nav-confirm-bar {
+    padding: 8px;
+    border-radius: 6px;
+    background-color: hsl(38deg 92% 50% / 14%);
+    border: 1px solid hsl(38deg 92% 45% / 45%);
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+}
+
+.voice-nav-confirm-actions {
+    display: flex;
+    gap: 6px;
+}
+
+.voice-nav-confirm-btn,
+.voice-nav-cancel-btn {
+    flex: 1;
+    padding: 5px 8px;
+    border-radius: 4px;
+    border: 1px solid transparent;
+    cursor: pointer;
+    font-weight: 600;
+}
+
+.voice-nav-confirm-btn {
+    background-color: hsl(142deg 60% 38%);
+    color: hsl(0deg 0% 100%);
+}
+
+.voice-nav-cancel-btn {
+    background-color: hsl(0deg 0% 50% / 18%);
+    color: var(--color-text-default);
+}
+
+.voice-nav-help-panel {
+    max-height: 210px;
+    overflow-y: auto;
+    border-top: 1px solid var(--color-border-modal, hsl(0deg 0% 50% / 20%));
+    padding-top: 8px;
+}
+
+.voice-nav-help-group + .voice-nav-help-group {
+    margin-top: 8px;
+}
+
+.voice-nav-help-category {
+    font-weight: 600;
+    font-size: 12px;
+    opacity: 0.85;
+    margin-bottom: 2px;
+}
+
+.voice-nav-help-list {
+    margin: 0;
+    padding-left: 16px;
+    font-size: 12px;
+    opacity: 0.9;
+}
+
+#voice-nav-toggle-button.is-listening {
+    color: hsl(0deg 78% 52%);
+}

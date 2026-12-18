@@ -1,0 +1,55 @@
+<div id="voice-nav-hud" class="voice-nav-hud hidden-by-default" role="region" aria-label="{{t 'Voice navigation controls' }}">
+    <div class="voice-nav-header">
+        <div class="voice-nav-title-group">
+            <span class="voice-nav-indicator" aria-hidden="true"></span>
+            <span class="voice-nav-title">{{t 'Voice Navigation' }}</span>
+        </div>
+        <div class="voice-nav-header-actions">
+            <button type="button" class="voice-nav-icon-btn voice-nav-tts-toggle" aria-label="{{t 'Toggle spoken feedback' }}" aria-pressed="true" title="{{t 'Toggle spoken feedback' }}">
+                <i class="fa fa-volume-up" aria-hidden="true"></i>
+            </button>
+            <button type="button" class="voice-nav-icon-btn voice-nav-continuous-toggle" aria-label="{{t 'Toggle continuous listening' }}" aria-pressed="false" title="{{t 'Continuous listening' }}">
+                <i class="fa fa-refresh" aria-hidden="true"></i>
+            </button>
+            <button type="button" class="voice-nav-icon-btn voice-nav-help-toggle" aria-label="{{t 'Toggle voice command list' }}" aria-expanded="false" title="{{t 'Voice commands' }}">
+                <i class="fa fa-question-circle" aria-hidden="true"></i>
+            </button>
+            <button type="button" class="voice-nav-icon-btn voice-nav-close-btn" aria-label="{{t 'Close voice navigation' }}" title="{{t 'Close (Alt+V)' }}">
+                <i class="zulip-icon zulip-icon-close" aria-hidden="true"></i>
+            </button>
+        </div>
+    </div>
+
+    <div class="voice-nav-body">
+        <button type="button" class="voice-nav-mic-btn" aria-pressed="false">
+            <i class="fa fa-microphone" aria-hidden="true"></i>
+            <span class="voice-nav-mic-label">{{t 'Start listening' }}</span>
+        </button>
+
+        <div class="voice-nav-status-area" aria-live="polite" aria-atomic="true">
+            <div class="voice-nav-transcript"></div>
+            <div class="voice-nav-status-message">{{t 'Press Alt+V or click Start listening.' }}</div>
+        </div>
+
+        <div class="voice-nav-confirm-bar voice-nav-hidden" role="alertdialog" aria-label="{{t 'Confirm voice action' }}">
+            <div class="voice-nav-confirm-text"></div>
+            <div class="voice-nav-confirm-actions">
+                <button type="button" class="voice-nav-confirm-btn">{{t 'Confirm' }}</button>
+                <button type="button" class="voice-nav-cancel-btn">{{t 'Cancel' }}</button>
+            </div>
+        </div>
+
+        <div class="voice-nav-help-panel voice-nav-hidden">
+            {{#each help_groups}}
+                <div class="voice-nav-help-group">
+                    <div class="voice-nav-help-category">{{this.category}}</div>
+                    <ul class="voice-nav-help-list">
+                        {{#each this.examples}}
+                            <li>{{this}}</li>
+                        {{/each}}
+                    </ul>
+                </div>
+            {{/each}}
+        </div>
+    </div>
+</div>
